@@ -18,7 +18,6 @@ export function ChatSettings({
   notifications,
   appearance,
   initialCategory = 'display',
-  historySync,
   preferences,
   onPreferenceChange,
 }: {
@@ -26,7 +25,6 @@ export function ChatSettings({
   notifications: Pick<ReturnType<typeof useChatNotifications>, 'status' | 'busy' | 'toggle'>;
   appearance: ReactNode;
   initialCategory?: ChatSettingsCategory;
-  historySync?: ReactNode;
   preferences: ChatPreferences;
   onPreferenceChange: (preferences: Partial<ChatPreferences>) => void;
 }) {
@@ -198,11 +196,7 @@ export function ChatSettings({
           aria-labelledby={`${id}-history-tab`}
           hidden={category !== 'history'}
         >
-          <ChatHistorySettings
-            chat={chat}
-            active={category === 'history'}
-            historySync={category === 'history' ? historySync : null}
-          />
+          <ChatHistorySettings chat={chat} active={category === 'history'} />
         </section>
       </div>
     </div>

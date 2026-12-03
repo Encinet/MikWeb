@@ -112,7 +112,7 @@ export function ChatWorkspace({
   const playerInput = useRef<HTMLInputElement>(null);
   const searchPanelId = useId();
   const playerPanelId = useId();
-  const historyIssueId = useId();
+  const storageIssueId = useId();
   const input = useRef<HTMLInputElement>(null);
   const openPanel = useCallback((mode: ChatPanelMode, trigger: HTMLElement | null) => {
     closeChatActionMenus();
@@ -426,11 +426,6 @@ export function ChatWorkspace({
   const channels = historyChannels(chat.staff);
   const historyOverview = historySyncOverview(chat.serverHistory, channels, online);
   const storageFailed = chat.storageFailed || workspaceStorageFailed;
-  const historyIssue = storageFailed
-    ? t('storageFailed')
-    : historyOverview === 'failed'
-      ? t('history.incomplete')
-      : null;
   const connectionMessage =
     chat.connection.error === 'rate_limited'
       ? t('connection.rateLimited')
@@ -468,7 +463,10 @@ export function ChatWorkspace({
             className="chat-icon-button chat-mobile-menu"
             aria-label={unreadCount ? t('navigationUnread', { count: unreadCount }) : t('title')}
             aria-haspopup="dialog"
-            onClick={() => setOverlay('channels')}
+            onClick={() => {
+              closeChatActionMenus();
+              setOverlay('channels');
+            }}
           >
             <PanelLeft size={20} aria-hidden="true" />
             {unreadCount ? (
@@ -486,12 +484,21 @@ export function ChatWorkspace({
               )}
             </span>
             <div className="chat-room-copy">
-              <h1 title={title}>{title}</h1>
-              {selected.channel === 'private' && presenceStatus === 'ready' ? (
-                <div className="chat-private-presence">
-                  {peer ? <PeerPresence player={peer} /> : t('threads.offline')}
-                </div>
-              ) : null}
+              <div className="chat-room-heading">
+                <h1 title={title}>{title}</h1>
+                {selected.channel === 'private' && presenceStatus === 'ready' ? (
+                  <div className="chat-private-presence">
+                    {peer ? <PeerPresence player={peer} /> : t('threads.offline')}
+                  </div>
+                ) : null}
+              </div>
+              <ChatHistoryStatus
+                history={chat.serverHistory}
+                online={online}
+                staff={chat.staff}
+                message={connectionMessage}
+                onRetry={chat.retryServerHistory}
+              />
             </div>
           </div>
           <div className="chat-room-actions">
@@ -535,7 +542,7 @@ export function ChatWorkspace({
               type="button"
               className="chat-icon-button chat-settings-trigger"
               aria-label={t('settings')}
-              aria-describedby={historyIssue ? historyIssueId : undefined}
+              aria-describedby={storageFailed ? storageIssueId : undefined}
               title={t('settings')}
               aria-haspopup="dialog"
               onClick={() => {
@@ -544,13 +551,13 @@ export function ChatWorkspace({
               }}
             >
               <Settings2 size={19} aria-hidden="true" />
-              {historyIssue ? (
+              {storageFailed ? (
                 <span className="chat-settings-indicator" aria-hidden="true" />
               ) : null}
             </button>
           </div>
-          <span id={historyIssueId} className="sr-only" role="status">
-            {historyIssue}
+          <span id={storageIssueId} className="sr-only" role="status">
+            {storageFailed ? t('storageFailed') : ''}
           </span>
         </header>
 
@@ -713,16 +720,7 @@ export function ChatWorkspace({
               }}
               notifications={notifications}
               appearance={appearance}
-              initialCategory={historyIssue ? 'history' : 'display'}
-              historySync={
-                <ChatHistoryStatus
-                  history={chat.serverHistory}
-                  online={online}
-                  staff={chat.staff}
-                  message={connectionMessage}
-                  onRetry={chat.retryServerHistory}
-                />
-              }
+              initialCategory={storageFailed ? 'history' : 'display'}
               preferences={preferences}
               onPreferenceChange={changePreferences}
             />

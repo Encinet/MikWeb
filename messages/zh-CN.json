@@ -625,7 +625,7 @@
     "loadLater": "加载较新消息",
     "history": {
       "title": "历史同步",
-      "incomplete": "历史同步未完成",
+      "statusLabel": "历史同步，{state}",
       "state": {
         "checking": "检查中",
         "syncing": "同步中",

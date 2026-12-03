@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+
 import {
   CHAT_ACTION_MENUS_CLOSE_EVENT,
   closeChatActionMenus,
@@ -27,11 +28,11 @@ export interface ChatMenuPoint {
 }
 
 /** Shared popup lifetime and positioning for button menus and contextual actions. */
-export function useChatMenu(onOpen?: () => void) {
+export function useChatMenu(onOpen?: () => void, alignment: 'start' | 'end' = 'end') {
   const id = useId();
   const anchor = useRef<HTMLElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const surface = useRef<HTMLSpanElement | null>(null);
+  const surface = useRef<HTMLElement | null>(null);
   const point = useRef<ChatMenuPoint | null>(null);
   const visible = useRef(false);
   const [open, setOpen] = useState(false);
@@ -44,6 +45,9 @@ export function useChatMenu(onOpen?: () => void) {
 
   const setAnchor = useCallback((element: HTMLElement | null) => {
     anchor.current = element;
+  }, []);
+  const setSurface = useCallback((element: HTMLElement | null) => {
+    surface.current = element;
   }, []);
   const close = useCallback(
     (returnFocus = false) => {
@@ -66,10 +70,10 @@ export function useChatMenu(onOpen?: () => void) {
     const size = { width: element.offsetWidth, height: element.offsetHeight };
     const placement = point.current
       ? pointedSurfacePosition(point.current, size, viewport)
-      : anchoredSurfacePosition(target.getBoundingClientRect(), size, viewport);
+      : anchoredSurfacePosition(target.getBoundingClientRect(), size, viewport, 8, alignment);
     element.style.left = `${placement.left}px`;
     element.style.top = `${placement.top}px`;
-  }, []);
+  }, [alignment]);
   const show = useCallback(
     (location?: ChatMenuPoint, source?: HTMLElement) => {
       const target = anchor.current;
@@ -126,7 +130,13 @@ export function useChatMenu(onOpen?: () => void) {
     resize.observe(element);
     if (anchor.current) resize.observe(anchor.current);
     const scroll = (event: Event) => {
-      if (!(event.target instanceof Node) || !element.contains(event.target)) close();
+      const scroller = event.target;
+      if (
+        scroller instanceof Node &&
+        (element.contains(scroller) || !scroller.contains(anchor.current))
+      )
+        return;
+      close();
     };
     const dismiss = (event: Event) => {
       if ((event as CustomEvent<string | null>).detail !== id) close();
@@ -169,7 +179,19 @@ export function useChatMenu(onOpen?: () => void) {
     };
   }, [position, open, close, id, native]);
 
-  return { id, anchor, opener, setAnchor, surface, native, open, portalRoot, show, close, toggle };
+  return {
+    id,
+    anchor,
+    opener,
+    setAnchor,
+    setSurface,
+    native,
+    open,
+    portalRoot,
+    show,
+    close,
+    toggle,
+  };
 }
 
 export type ChatMenuController = ReturnType<typeof useChatMenu>;

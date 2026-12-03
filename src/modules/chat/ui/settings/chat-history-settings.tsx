@@ -2,7 +2,6 @@
 
 import { HardDrive, RotateCw, Trash2 } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { HistoryCleanup } from '@/modules/chat/lib/history/chat-history';
@@ -40,11 +39,9 @@ type Confirmation =
 export function ChatHistorySettings({
   chat,
   active = true,
-  historySync,
 }: {
   chat: ChatHistoryControls;
   active?: boolean;
-  historySync?: ReactNode;
 }) {
   const t = useTranslations('chat');
   const common = useTranslations('common');
@@ -203,7 +200,6 @@ export function ChatHistorySettings({
           {t('settingsSections.history')}
         </h3>
       </header>
-      {historySync}
       <div className="ui-setting-row">
         <div className="ui-setting-row__label">
           <span>

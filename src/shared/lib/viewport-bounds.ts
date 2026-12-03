@@ -43,14 +43,16 @@ export function readSafeViewportBounds(): ViewportBounds {
 
 /** Keep anchored controls inside the usable viewport, including its notch and keyboard insets. */
 export function anchoredSurfacePosition(
-  anchor: { right: number; top: number; bottom: number },
+  anchor: { left: number; right: number; top: number; bottom: number },
   surface: { width: number; height: number },
   viewport: ViewportBounds,
   gap = 8,
+  alignment: 'start' | 'end' = 'end',
 ): { left: number; top: number } {
   const left = viewport.left + gap;
   const top = viewport.top + gap;
   const bottom = viewport.top + viewport.height - gap;
+  const preferredLeft = alignment === 'start' ? anchor.left : anchor.right - surface.width;
   const preferredTop =
     anchor.bottom + surface.height + 4 <= bottom
       ? anchor.bottom + 4
@@ -58,7 +60,7 @@ export function anchoredSurfacePosition(
   return {
     left: Math.max(
       left,
-      Math.min(anchor.right - surface.width, viewport.left + viewport.width - surface.width - gap),
+      Math.min(preferredLeft, viewport.left + viewport.width - surface.width - gap),
     ),
     top: Math.max(top, Math.min(preferredTop, bottom - surface.height)),
   };

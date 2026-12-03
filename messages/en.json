@@ -625,12 +625,12 @@
     "loadLater": "Load newer messages",
     "history": {
       "title": "History Sync",
-      "incomplete": "History sync incomplete",
+      "statusLabel": "History sync, {state}",
       "state": {
         "checking": "Checking",
         "syncing": "Syncing",
         "current": "Synced",
-        "failed": "Sync failed",
+        "failed": "Failed",
         "paused": "Paused"
       },
       "processed": "{count, plural, one {# message processed} other {# messages processed}}",

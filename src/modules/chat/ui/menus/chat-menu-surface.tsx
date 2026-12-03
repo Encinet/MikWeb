@@ -1,7 +1,8 @@
 'use client';
 
-import type { HTMLAttributes, ReactNode, RefObject } from 'react';
+import type { HTMLAttributes, ReactNode, RefCallback } from 'react';
 import { createPortal } from 'react-dom';
+
 import type { ChatMenuController } from '@/modules/chat/ui/menus/use-chat-menu';
 import { CHAT_MENU_CONTROLS } from '@/modules/chat/ui/menus/use-chat-menu';
 
@@ -9,21 +10,25 @@ export function ChatMenuSurface({
   menu,
   label,
   role = 'dialog',
+  as: Element = 'span',
+  className,
   children,
 }: {
   menu: ChatMenuController;
   label: string;
   role?: 'dialog' | 'menu';
+  as?: 'span' | 'div';
+  className?: string;
   children: ReactNode;
 }) {
   const surfaceProps = {
-    ref: menu.surface,
+    ref: menu.setSurface,
     id: menu.id,
     // An auto popover opened during a long press light-dismisses on that same pointerup.
     popover: menu.native ? (role === 'menu' ? 'manual' : 'auto') : undefined,
     'data-chat-menu-fallback': !menu.native || undefined,
     'data-chat-menu-open': menu.open || undefined,
-    className: `chat-action-popover${role === 'menu' ? ' chat-context-menu' : ''}`,
+    className: `chat-action-popover${role === 'menu' ? ' chat-context-menu' : ''}${className ? ` ${className}` : ''}`,
     'aria-label': label,
     onToggle: (event) => menu.toggle((event.nativeEvent as ToggleEvent).newState === 'open'),
     // Let the button action run before closing can unmount it or move focus.
@@ -96,21 +101,16 @@ export function ChatMenuSurface({
             : (index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length;
       controls[next]?.focus({ preventScroll: true });
     },
-  } satisfies HTMLAttributes<HTMLSpanElement> & {
-    ref: RefObject<HTMLSpanElement | null>;
+  } satisfies HTMLAttributes<HTMLElement> & {
+    ref: RefCallback<HTMLElement>;
     'data-chat-menu-fallback': true | undefined;
     'data-chat-menu-open': true | undefined;
   };
-  const surface =
-    role === 'menu' ? (
-      <span {...surfaceProps} role="menu">
-        {menu.open ? children : null}
-      </span>
-    ) : (
-      <span {...surfaceProps} role="dialog">
-        {children}
-      </span>
-    );
+  const surface = (
+    <Element {...surfaceProps} role={role}>
+      {role === 'menu' && !menu.open ? null : children}
+    </Element>
+  );
   return menu.native
     ? surface
     : menu.open && menu.portalRoot
