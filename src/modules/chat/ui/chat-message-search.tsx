@@ -1,6 +1,15 @@
 'use client';
 
-import { Hash, MessageCircle, Server, Shield, SlidersHorizontal } from 'lucide-react';
+import {
+  Archive,
+  HardDrive,
+  Hash,
+  MessageCircle,
+  RotateCw,
+  Server,
+  Shield,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -17,10 +26,13 @@ import {
   matchesChatSearch,
 } from '@/modules/chat/model/chat-search';
 import { useChatHistorySearch } from '@/modules/chat/model/history/use-chat-history-search';
+import type { HistorySyncStatus } from '@/modules/chat/model/history/chat-history-sync';
 import { ChatPanelSearch } from '@/modules/chat/ui/chat-panel';
+import { ChatNotice } from '@/modules/chat/ui/feedback/chat-notice';
 import { ChatAuthorAvatar } from '@/modules/chat/ui/messages/chat-author-avatar';
 import { useChatMessageContent } from '@/modules/chat/ui/messages/use-chat-message-content';
 import MinecraftAvatar from '@/modules/player/ui/minecraft-avatar';
+import { LoadingState } from '@/shared/ui/feedback/loading-state';
 
 const PAGE_SIZE = 30;
 
@@ -64,6 +76,8 @@ export function ChatMessageSearch({
   staff,
   owner,
   conversation,
+  historyStatus,
+  archiveRevision,
   onChoose,
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
@@ -75,6 +89,8 @@ export function ChatMessageSearch({
   staff: boolean;
   owner: string;
   conversation: ChatDestination;
+  historyStatus: HistorySyncStatus;
+  archiveRevision: number;
   onChoose: (destination: ChatDestination, messageId: string) => void;
 }) {
   const t = useTranslations('chat');
@@ -120,7 +136,7 @@ export function ChatMessageSearch({
         : null,
     [open, searching, history, criteria, key, staff, templates],
   );
-  const archive = useChatHistorySearch(archiveQuery);
+  const archive = useChatHistorySearch(archiveQuery, archiveRevision);
   const candidates = useMemo(() => {
     if (!open || !searching) return [];
     return [
@@ -197,6 +213,14 @@ export function ChatMessageSearch({
   };
   const visible = results.slice(0, limit);
   const today = format.date.format(Date.now());
+  const coverage = !history?.persist || archive.failed
+    ? 'history.searchRecent'
+    : historyStatus !== 'current'
+      ? 'history.searchPartial'
+      : null;
+  const emptyLabel = !searching
+    ? 'searchHint'
+    : coverage ? 'history.searchEmptyPartial' : 'searchEmpty';
 
   return (
     <>
@@ -308,8 +332,16 @@ export function ChatMessageSearch({
           ) : null}
         </div>
       </details>
-      <div className="chat-panel-summary" id={summaryId} role="status">
-        {searching && results.length ? t('searchCount', { count: results.length }) : null}
+      <div className="chat-panel-summary">
+        <span id={summaryId} role="status">
+          {searching && results.length ? t('searchCount', { count: results.length }) : null}
+        </span>
+        {searching && coverage ? (
+          <span className="chat-search-coverage">
+            <Archive size={13} aria-hidden="true" />
+            {t(coverage)}
+          </span>
+        ) : null}
       </div>
       <div
         ref={list}
@@ -317,18 +349,21 @@ export function ChatMessageSearch({
         aria-busy={archive.loading}
       >
         {archive.loading && !visible.length ? (
-          <div className="chat-panel-empty" role="status">
-            {commonT('states.loading')}
+          <div className="chat-panel-empty">
+            <LoadingState variant="inline" message={commonT('states.loading')} />
           </div>
         ) : null}
         {archive.failed ? (
-          <button type="button" className="chat-history-more" onClick={archive.retry}>
-            {t('retryHistory')}
-          </button>
+          <ChatNotice icon={HardDrive} role="status" message={t('history.searchFailed')}>
+            <button type="button" className="chat-notice-action" onClick={archive.retry}>
+              <RotateCw size={14} aria-hidden="true" />
+              {t('history.retrySearch')}
+            </button>
+          </ChatNotice>
         ) : null}
         {!visible.length && !archive.loading && !archive.failed ? (
           <div className="chat-panel-empty" role={searching ? 'status' : undefined}>
-            <p>{t(searching ? 'searchEmpty' : 'searchHint')}</p>
+            <p>{t(emptyLabel)}</p>
             {searching ? (
               scope === 'current' ? (
                 <button type="button" onClick={() => changeScope('all')}>

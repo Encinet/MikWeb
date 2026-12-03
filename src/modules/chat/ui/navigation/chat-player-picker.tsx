@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useId, useRef } from 'react';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
+import type { ChatPresenceStatus } from '@/modules/chat/model/chat-presence';
 import type { ChatPeer } from '@/modules/chat/model/chat-protocol';
 import { ChatPanel, ChatPanelSearch } from '@/modules/chat/ui/chat-panel';
 import { ChatPlayerList } from '@/modules/chat/ui/navigation/chat-player-list';
@@ -16,6 +17,7 @@ export function ChatPlayerPicker({
   query,
   onQueryChange,
   players,
+  presenceStatus,
   owner,
   onChoose,
   onClose,
@@ -27,6 +29,7 @@ export function ChatPlayerPicker({
   query: string;
   onQueryChange: (query: string) => void;
   players: ChatPeer[];
+  presenceStatus: ChatPresenceStatus;
   owner: string;
   onChoose: (destination: ChatDestination) => void;
   onClose: () => void;
@@ -35,7 +38,10 @@ export function ChatPlayerPicker({
   const summaryId = useId();
   const list = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLowerCase();
-  const filtered = players.filter((player) => player.name.toLowerCase().includes(needle));
+  const filtered =
+    presenceStatus === 'ready'
+      ? players.filter((player) => player.name.toLowerCase().includes(needle))
+      : [];
   const firstRecipient = filtered.find((player) => player.playerUuid !== owner);
 
   return (
@@ -69,7 +75,12 @@ export function ChatPlayerPicker({
           players={filtered}
           owner={owner}
           onChoose={onChoose}
-          emptyText={needle ? t('noPlayersFound') : t('nobodyOnline')}
+          emptyText={t(
+            presenceStatus !== 'ready'
+              ? `presence.${presenceStatus}`
+              : needle ? 'noPlayersFound' : 'nobodyOnline',
+          )}
+          loading={presenceStatus === 'loading'}
         />
       </div>
     </ChatPanel>

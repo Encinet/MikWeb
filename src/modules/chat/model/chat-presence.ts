@@ -1,6 +1,8 @@
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import type { ChatPeer, ChatPresence } from '@/modules/chat/model/chat-protocol';
 
+export type ChatPresenceStatus = 'ready' | 'loading' | 'unavailable';
+
 /** One channel projection for rosters, counts and mention completion. */
 export function channelPlayers(
   presence: ChatPresence,

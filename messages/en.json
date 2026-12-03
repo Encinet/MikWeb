@@ -532,6 +532,11 @@
     "you": "you",
     "game": "In game",
     "webCount": "Web ×{count}",
+    "presence": {
+      "web": "On web",
+      "loading": "Loading online players…",
+      "unavailable": "Player list unavailable"
+    },
     "privateList": "Private Conversations",
     "onlinePlayers": "Online Players ({count})",
     "search": "Find online players",
@@ -576,7 +581,8 @@
     "delivery": {
       "sending": "Sending",
       "accepted": "Sent",
-      "unknown": "Result unknown; check before sending again",
+      "unknown": "Delivery unconfirmed",
+      "unknownHint": "Check the conversation before sending again.",
       "failed": "Send failed"
     },
     "errors": {
@@ -587,7 +593,7 @@
       "chat_unavailable": "Chat is temporarily unavailable.",
       "auth_upstream_unavailable": "Account verification is unavailable.",
       "chat_busy": "Chat is busy. Please try again shortly.",
-      "invalid_response": "Chat verification failed. Refresh the page and try again.",
+      "invalid_response": "Chat verification failed. Try reconnecting.",
       "invalid_message": "Send a single line of text, up to 256 characters.",
       "recipient_unavailable": "This player is offline or cannot receive private messages.",
       "staff_required": "You do not currently have staff chat permission.",
@@ -616,8 +622,33 @@
     "unreadCount": "{count, plural, one {# unread message} other {# unread messages}}",
     "loadEarlier": "Earlier messages",
     "loadLater": "Load newer messages",
-    "syncingHistory": "Syncing message history · {count} messages processed",
-    "historySyncFailed": "Message history could not be fully synced. You can continue chatting and retry.",
+    "history": {
+      "overview": {
+        "checking": "Checking history",
+        "syncing": "Syncing history",
+        "current": "History synced",
+        "failed": "Sync incomplete",
+        "paused": "Sync paused"
+      },
+      "state": {
+        "checking": "Checking",
+        "syncing": "Syncing",
+        "current": "Synced",
+        "failed": "Sync failed",
+        "paused": "Paused"
+      },
+      "processed": "{count, plural, one {# message processed this sync} other {# messages processed this sync}}",
+      "readingLocal": "Reading local history…",
+      "timelineLoading": "Loading messages for this conversation…",
+      "noAvailableMessages": "No messages available",
+      "localFailed": "Could not read local messages.",
+      "retryLocal": "Retry reading",
+      "searchPartial": "Searching synced messages only",
+      "searchRecent": "Searching loaded messages only",
+      "searchEmptyPartial": "No matches in available messages",
+      "searchFailed": "Could not search local messages.",
+      "retrySearch": "Retry search"
+    },
     "retryHistory": "Retry sync",
     "searchMessages": "Search Messages",
     "searchPlaceholder": "Message or player name",
@@ -651,7 +682,11 @@
       "saved": "Draft saved on this device"
     },
     "connection": {
-      "reconnecting": "Reconnecting…"
+      "live": "Chat connected",
+      "limited": "Waiting to retry",
+      "recovering": "You can send messages once the connection is restored.",
+      "rateLimited": "Too many connection attempts. Chat will retry automatically.",
+      "retry": "Reconnect now"
     },
     "messageActions": {
       "label": "Actions for a message from {name}",

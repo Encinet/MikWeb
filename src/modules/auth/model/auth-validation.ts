@@ -8,10 +8,14 @@ import type {
 } from '@/modules/auth/model/auth-types';
 import { isRecord } from '@/shared/lib/is-record';
 
+export function isChatScope(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 export function isAuthAccount(value: unknown): value is AuthAccount {
   return (
     isRecord(value) &&
-    (value.chatScope === undefined || (typeof value.chatScope === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value.chatScope))) &&
+    (value.chatScope === undefined || isChatScope(value.chatScope)) &&
     typeof value.playerUuid === 'string' &&
     typeof value.currentName === 'string' &&
     (value.role === 'default' || isMemberRole(value.role)) &&

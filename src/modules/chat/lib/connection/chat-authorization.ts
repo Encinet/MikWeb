@@ -1,3 +1,4 @@
+import { isChatScope } from '@/modules/auth/model/auth-validation';
 import { isRecord } from '@/shared/lib/is-record';
 
 export type ChatAuthorizationResult =
@@ -8,8 +9,9 @@ export async function authorizeChat(
   connectionId: string,
   clientPublicKey: string,
   signal: AbortSignal,
-  chatScope?: string,
+  chatScope: string,
 ): Promise<ChatAuthorizationResult> {
+  if (!isChatScope(chatScope)) throw new Error('invalid_chat_scope');
   const response = await fetch('/api/chat/connect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

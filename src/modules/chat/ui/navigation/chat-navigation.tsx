@@ -4,6 +4,7 @@ import { Hash, MessageCirclePlus, Pin, PinOff, Shield, X } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import { destinationKey } from '@/modules/chat/model/chat-destination';
+import type { ChatPresenceStatus } from '@/modules/chat/model/chat-presence';
 
 import type { ChatUnread } from '@/modules/chat/model/chat-reading';
 import type { ChatThread, ChatWorkspaceState } from '@/modules/chat/model/workspace/chat-workspace';
@@ -20,7 +21,7 @@ export function ChatNavigation({
   privatePanelId,
   privatePanelOpen,
   drafts,
-  online,
+  presenceStatus,
   onPin,
   onCloseThread,
 }: {
@@ -33,7 +34,7 @@ export function ChatNavigation({
   privatePanelId: string;
   privatePanelOpen: boolean;
   drafts: ChatWorkspaceState['drafts'];
-  online: boolean;
+  presenceStatus: ChatPresenceStatus;
   onPin: (thread: ChatThread) => void;
   onCloseThread: (thread: ChatThread) => void;
 }) {
@@ -144,7 +145,9 @@ export function ChatNavigation({
                       name={destination.name}
                       size={32}
                     />
-                    {online && thread.peer ? <span className="chat-thread-online" /> : null}
+                    {presenceStatus === 'ready' && thread.peer ? (
+                      <span className="chat-thread-online" />
+                    ) : null}
                   </span>
                   <span className="chat-thread-copy">
                     <span className="chat-thread-heading">
@@ -165,9 +168,9 @@ export function ChatNavigation({
                       </span>
                     ) : null}
                     <span className="sr-only">
-                      {online
+                      {presenceStatus === 'ready'
                         ? t(thread.peer ? 'threads.online' : 'threads.offline')
-                        : t('status.reconnecting')}
+                        : t(`presence.${presenceStatus}`)}
                     </span>
                   </span>
                   {badge(conversation)}

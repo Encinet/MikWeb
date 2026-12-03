@@ -13,8 +13,8 @@ type PageResult = ReturnType<typeof createDeferred<ChatHistoryPage>>;
 const WORKER_CHECK_INTERVAL_MS = 15_000;
 const WORKER_PROBE_TIMEOUT_MS = 5_000;
 
-export function createPageChat(owner: string, scope: string | undefined, observer: ChatSessionObserver): PageChatSession {
-  if (!scope || typeof SharedWorker === 'undefined') return new ChatSession(owner, observer, browserChatEnvironment(scope));
+export function createPageChat(owner: string, scope: string, observer: ChatSessionObserver): PageChatSession {
+  if (typeof SharedWorker === 'undefined') return new ChatSession(owner, observer, browserChatEnvironment(scope));
   return new SharedPageChat(owner, scope, observer);
 }
 
@@ -65,6 +65,7 @@ class SharedPageChat implements PageChatSession {
       this.wanted = true;
       window.addEventListener('pagehide', this.hide);
       window.addEventListener('pageshow', this.restore);
+      window.addEventListener('online', this.probe);
     }
     if (this.state.status === 'error') this.connection({ status: 'connecting' });
     if (this.worker) {
@@ -181,6 +182,7 @@ class SharedPageChat implements PageChatSession {
   private removePageListeners() {
     window.removeEventListener('pagehide', this.hide);
     window.removeEventListener('pageshow', this.restore);
+    window.removeEventListener('online', this.probe);
   }
 
   stop() {

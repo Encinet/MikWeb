@@ -532,6 +532,11 @@
     "you": "你",
     "game": "游戏内",
     "webCount": "网页 ×{count}",
+    "presence": {
+      "web": "网页在线",
+      "loading": "正在获取在线玩家…",
+      "unavailable": "玩家列表暂不可用"
+    },
     "privateList": "私聊会话",
     "onlinePlayers": "在线玩家（{count}）",
     "search": "查找在线玩家",
@@ -576,7 +581,8 @@
     "delivery": {
       "sending": "正在发送",
       "accepted": "已发送",
-      "unknown": "结果未知，请先核对再重发",
+      "unknown": "发送结果待确认",
+      "unknownHint": "先查看会话，再决定是否重发。",
       "failed": "发送失败"
     },
     "errors": {
@@ -587,7 +593,7 @@
       "chat_unavailable": "聊天服务暂时不可用。",
       "auth_upstream_unavailable": "登录验证暂时不可用。",
       "chat_busy": "聊天服务繁忙，请稍后发送。",
-      "invalid_response": "聊天连接验证失败，请刷新页面后重试。",
+      "invalid_response": "聊天连接验证失败，请重试连接。",
       "invalid_message": "请发送不超过 256 个字符的单行文字。",
       "recipient_unavailable": "对方已离线或无法接收私聊。",
       "staff_required": "你当前没有管理聊天权限。",
@@ -616,8 +622,33 @@
     "unreadCount": "{count, plural, other {# 条未读消息}}",
     "loadEarlier": "查看更早消息",
     "loadLater": "加载较新消息",
-    "syncingHistory": "正在同步历史消息 · 已处理 {count} 条",
-    "historySyncFailed": "历史消息尚未同步完整，可继续聊天或重试同步。",
+    "history": {
+      "overview": {
+        "checking": "正在检查历史",
+        "syncing": "正在同步历史",
+        "current": "历史已同步",
+        "failed": "历史同步未完成",
+        "paused": "历史同步暂停"
+      },
+      "state": {
+        "checking": "检查中",
+        "syncing": "同步中",
+        "current": "已同步",
+        "failed": "同步失败",
+        "paused": "已暂停"
+      },
+      "processed": "本轮已处理 {count, plural, other {# 条}}",
+      "readingLocal": "正在读取本机记录…",
+      "timelineLoading": "正在获取此会话的消息…",
+      "noAvailableMessages": "暂无可显示的消息",
+      "localFailed": "无法读取本机消息记录。",
+      "retryLocal": "重试读取",
+      "searchPartial": "仅搜索已同步的消息",
+      "searchRecent": "仅搜索当前加载的消息",
+      "searchEmptyPartial": "当前可搜索的消息中没有匹配结果",
+      "searchFailed": "无法搜索本机消息记录。",
+      "retrySearch": "重试搜索"
+    },
     "retryHistory": "重试同步",
     "searchMessages": "搜索消息",
     "searchPlaceholder": "消息或玩家名",
@@ -651,7 +682,11 @@
       "saved": "草稿已保存在本机"
     },
     "connection": {
-      "reconnecting": "正在重新连接…"
+      "live": "实时连接已建立",
+      "limited": "等待重连",
+      "recovering": "连接恢复后即可发送消息。",
+      "rateLimited": "连接请求过于频繁，稍后会自动重试。",
+      "retry": "立即重连"
     },
     "messageActions": {
       "label": "{name} 的消息操作",

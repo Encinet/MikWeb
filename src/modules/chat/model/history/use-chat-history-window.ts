@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import type { HistoryWindow } from '../../lib/history/chat-history';
 import type { ChatMessage } from '../chat-protocol';
 import { messageConversation } from '../chat-protocol';
@@ -12,6 +13,7 @@ interface Options {
   allowed: boolean;
   latest?: ChatMessage;
   target?: string | null;
+  archiveRevision?: number;
   read(
     conversation: string,
     before?: string,
@@ -27,11 +29,13 @@ export function useChatHistoryWindow({
   allowed,
   latest,
   target,
+  archiveRevision = 0,
   read,
 }: Options) {
   const key = `${epoch}:${conversation}`;
   const generation = useRef(0);
   const busy = useRef(false);
+  const lastArchiveRead = useRef({ key, revision: archiveRevision });
   const visible = useRef<ChatMessage[]>([]);
   const [missing, setMissing] = useState<string | null>(null);
   const [window, setWindow] = useState({
@@ -102,6 +106,54 @@ export function useChatHistoryWindow({
       busy.current = false;
     };
   }, [allowed, load]);
+  const oldestLocal = window.messages[0]?.order;
+  useEffect(() => {
+    if (lastArchiveRead.current.key !== key) {
+      lastArchiveRead.current = { key, revision: archiveRevision };
+      return;
+    }
+    if (
+      !allowed ||
+      !archiveRevision ||
+      lastArchiveRead.current.revision === archiveRevision ||
+      window.key !== key ||
+      window.loading ||
+      busy.current
+    )
+      return;
+    lastArchiveRead.current = { key, revision: archiveRevision };
+    if (target || window.failed) return;
+    // A backfill can add earlier pages after the initial local read.
+    if (!window.older) {
+      void load();
+      return;
+    }
+    if (window.hasMore || !oldestLocal) return;
+    let current = true;
+    void read(conversation, oldestLocal)
+      .then((page) => {
+        if (current && page.messages.length)
+          setWindow((previous) => ({ ...previous, hasMore: true }));
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [
+    archiveRevision,
+    key,
+    allowed,
+    oldestLocal,
+    conversation,
+    window.key,
+    window.loading,
+    window.older,
+    window.failed,
+    window.hasMore,
+    target,
+    load,
+    read,
+  ]);
   const messages = useMemo(() => {
     if (!allowed) return [];
     const local = window.key === key ? window.messages : [];

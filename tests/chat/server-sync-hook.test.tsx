@@ -76,6 +76,7 @@ class Server {
   sends: { socket: Socket; requestId: string; text: string }[] = [];
   hold = true;
   holdBackfill = false;
+  sendPresence = true;
   staff = false;
   now = Date.now();
   environment = {
@@ -90,7 +91,7 @@ class Server {
           staff: this.staff,
           validForMs: 60_000,
         });
-        socket.receive({ type: 'presence', players: [], staffPlayers: [] });
+        if (this.sendPresence) socket.receive({ type: 'presence', players: [], staffPlayers: [] });
       });
       return socket;
     },
@@ -194,6 +195,7 @@ let server: Server;
 let current: ReturnType<typeof useWebChat> | null;
 const originalRetry = ChatSession.prototype.retry;
 const account = {
+  chatScope: 'a'.repeat(43),
   playerUuid: OWNER,
   currentName: 'Owner',
   role: 'member' as const,
@@ -390,6 +392,37 @@ test('a new staff grant backfills staff history and revocation clears it from me
   assert.equal(snapshot.syncPositions.staff, undefined);
 });
 
+test('manual retry reads the failed history channel without reloading synced channels', async () => {
+  await mount();
+  await until(() => server.pending.some(({ page }) => page.channel === 'private'));
+  const index = server.pending.findIndex(({ page }) => page.channel === 'private');
+  const [{ socket, page }] = server.pending.splice(index, 1);
+  await act(async () => {
+    socket.receive({ type: 'error', requestId: page.requestId, error: 'history_unavailable' });
+    server.release();
+  });
+  await until(() => Boolean(state().serverHistory.private?.failed && state().serverHistory.public?.revision));
+  const start = server.requests.length;
+  await act(async () => state().retryServerHistory());
+  await until(complete);
+  assert.deepEqual(server.requests.slice(start).map(({ channel }) => channel), ['private']);
+});
+
+test('an empty player snapshot is distinct from waiting for a fresh snapshot after reconnecting', async () => {
+  server.sendPresence = false;
+  server.hold = false;
+  await mount();
+  await until(complete);
+  assert.equal(state().presence, null);
+  await act(async () =>
+    server.sockets[0].receive({ type: 'presence', players: [], staffPlayers: [] }),
+  );
+  assert.deepEqual(state().presence, { players: [], staffPlayers: [] });
+  await act(async () => server.sockets[0].close());
+  await until(() => server.sockets.length === 2 && state().connection.status === 'online');
+  assert.equal(state().presence, null);
+});
+
 test('a missed cache-reset notification renews the lease instead of repeatedly requesting the same page', async () => {
   server.hold = false;
   await mount();
@@ -526,7 +559,7 @@ test('a reload requests only offline messages after committed live progress', as
   await mount();
   await until(complete);
   assert.deepEqual(server.requests.slice(start).filter(q => q.channel === 'public').map(q => q.since), [to]);
-  assert.equal(state().serverHistory.public.count, 3);
+  assert.equal(state().serverHistory.public?.count, 3);
 });
 
 test('channel-scoped gaps during a history read trigger one more catchup and leave quiet channels alone', async () => {

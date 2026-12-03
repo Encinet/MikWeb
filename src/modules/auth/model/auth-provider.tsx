@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import {
   rememberAuthNavigation,
   restoreAuthNavigation,
@@ -10,11 +11,11 @@ import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
 import type { AuthAccount } from '@/modules/auth/model/auth-types';
 import { isAuthMeResponse } from '@/modules/auth/model/auth-validation';
 import { clearFetchValidatedJsonBrowserCache } from '@/shared/api/fetch-validated-json';
+import { isRoutingLocale } from '@/shared/i18n/routing';
 import {
   announceAccountChange,
   onOtherTabAccountChange,
 } from '@/shared/lib/account-browser-events';
-import { isRoutingLocale } from '@/shared/i18n/routing';
 import { withRequestTimeout } from '@/shared/lib/request-timeout';
 
 interface AuthProviderProps {
@@ -32,9 +33,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const generation = ++verificationGeneration.current;
     setIsLoading(true);
     try {
+      const parts = window.location.pathname.split('/').filter(Boolean);
+      const chatPage = parts.length === 2 && isRoutingLocale(parts[0]) && parts[1] === 'chat';
       const payload = await withRequestTimeout(10_000, async (signal) => {
-        const parts = window.location.pathname.split('/').filter(Boolean);
-        const chatPage = parts.length === 2 && isRoutingLocale(parts[0]) && parts[1] === 'chat';
         const response = await fetch(chatPage ? '/api/chat/session' : '/api/auth/me', {
           cache: 'no-store',
           signal,
@@ -45,6 +46,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (generation !== verificationGeneration.current) return null;
       if (!isAuthMeResponse(payload)) throw new Error('Invalid account verification response');
       const nextAccount = payload.authenticated ? payload.account : null;
+      if (chatPage && nextAccount && !nextAccount.chatScope)
+        throw new Error('Missing chat session scope');
       const previous = verifiedAccount.current;
       verifiedAccount.current = nextAccount?.playerUuid ?? null;
       const navigationChanged = rememberAuthNavigation(nextAccount !== null);

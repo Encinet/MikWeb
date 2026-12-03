@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+
 import { act } from 'react';
+
 import type { HistoryLease } from '@/modules/chat/lib/history/chat-history';
 import {
   loadHistory,
@@ -11,10 +13,14 @@ import {
   syncHistoryAccount,
 } from '@/modules/chat/lib/history/chat-history';
 import { deleteChatHistoryDatabase } from '@/modules/chat/lib/history/chat-history-database';
+import type { HistorySearchQuery } from '@/modules/chat/lib/history/chat-history-search';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
+import { emptyChatSearch } from '@/modules/chat/model/chat-search';
+import { useChatHistorySearch } from '@/modules/chat/model/history/use-chat-history-search';
 import { useChatHistoryWindow } from '@/modules/chat/model/history/use-chat-history-window';
+
 import { createBrowserEnvironment } from '../support/browser-environment';
-import { message, OWNER, order } from './fixtures';
+import { message, order, OWNER, PEER } from './fixtures';
 
 let browser: ReturnType<typeof createBrowserEnvironment>;
 let lease: HistoryLease;
@@ -26,11 +32,13 @@ function Harness({
   target,
   allowed = true,
   recent = [],
+  archiveRevision,
 }: {
   conversation?: string;
   target?: string;
   allowed?: boolean;
   recent?: ChatMessage[];
+  archiveRevision?: number;
 }) {
   current = useChatHistoryWindow({
     owner: OWNER,
@@ -39,12 +47,14 @@ function Harness({
     recent,
     allowed,
     target,
+    archiveRevision,
     read,
   });
   return null;
 }
 async function until(check: () => boolean) {
-  for (let i = 0; i < 100 && !check(); i++)
+  const deadline = performance.now() + 2000;
+  while (!check() && performance.now() < deadline)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 2));
     });
@@ -132,4 +142,103 @@ test('paging from a recent memory window has no gaps and can move forward withou
   await until(() => !current.loading && current.messages.at(-1)?.id === 'record-1204');
   contiguous();
   assert.equal(current.hasNewer, false);
+});
+
+test('a backfill makes saved earlier pages available without resetting an open older window', async () => {
+  const conversation = `private:${PEER}`;
+  await act(async () => browser.root.render(<Harness conversation={conversation} />));
+  await until(() => !current.loading);
+  assert.equal(current.hasMore, false);
+
+  const records = Array.from({ length: 640 }, (_, index) =>
+    message({
+      id: `private-${index}`,
+      channel: 'private',
+      targetUuid: OWNER,
+      order: order(index + 1),
+    }),
+  );
+  await saveHistorySync(
+    lease,
+    'private',
+    records,
+    undefined,
+    { checkpoint: 'c'.repeat(91) },
+    new Set(records.map((record) => record.id)),
+  );
+  await act(async () =>
+    browser.root.render(
+      <Harness conversation={conversation} recent={records} archiveRevision={1} />,
+    ),
+  );
+  await until(() => !current.loading && current.hasMore);
+  await act(async () => current.earlier());
+  await until(() => current.older && !current.loading);
+  const oldest = current.messages[0].id;
+  assert.equal(current.hasMore, false);
+  const lateRecord = message({
+    id: 'private-earliest',
+    channel: 'private',
+    targetUuid: OWNER,
+    order: order(0),
+  });
+  await saveHistorySync(
+    lease,
+    'private',
+    [lateRecord],
+    { checkpoint: 'c'.repeat(91) },
+    { checkpoint: 'e'.repeat(91) },
+    new Set([lateRecord.id]),
+  );
+  await act(async () =>
+    browser.root.render(
+      <Harness conversation={conversation} recent={records} archiveRevision={2} />,
+    ),
+  );
+  await until(() => current.hasMore);
+  assert.equal(current.older, true);
+  assert.equal(current.messages[0].id, oldest);
+});
+
+test('an open search sees newly synced archive records without changing the query', async () => {
+  const query: HistorySearchQuery = {
+    lease,
+    criteria: { ...emptyChatSearch('all'), query: 'archive match' },
+    conversation: 'public',
+    staff: false,
+    templates: {},
+  };
+  let search!: ReturnType<typeof useChatHistorySearch>;
+  function Search({ revision }: { revision: number }) {
+    search = useChatHistorySearch(query, revision);
+    return null;
+  }
+  // The fake IndexedDB instance belongs to this test context.
+  const worker = globalThis.Worker;
+  Reflect.set(globalThis, 'Worker', undefined);
+  try {
+    await act(async () => browser.root.render(<Search revision={0} />));
+    await until(() => !search.loading);
+    assert.equal(search.failed, false);
+    assert.equal(search.page.messages.length, 0);
+    const incoming = message({
+      id: 'archive-match',
+      order: order(2000),
+      content: [{ text: 'New archive match' }],
+    });
+    const saved = await saveHistorySync(
+      lease,
+      'public',
+      [incoming],
+      { checkpoint: 'a'.repeat(91) },
+      { checkpoint: 'd'.repeat(91) },
+      new Set([incoming.id]),
+    );
+    assert.equal(saved, 'saved');
+    await act(async () => browser.root.render(<Search revision={1} />));
+    await until(() => !search.loading && search.page.messages.length === 1);
+    assert.equal(search.page.messages[0].id, incoming.id);
+  } finally {
+    globalThis.Worker = worker;
+  }
 });

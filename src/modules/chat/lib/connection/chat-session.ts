@@ -57,9 +57,10 @@ export interface ChatSessionEnvironment {
   ) => Promise<ChatAuthorizationResult>;
   now: () => number;
   schedule: (callback: () => void, delay: number) => () => void;
+  subscribeOnline?: (callback: () => void) => () => void;
 }
 
-export function browserChatEnvironment(chatScope?: string): ChatSessionEnvironment {
+export function browserChatEnvironment(chatScope: string): ChatSessionEnvironment {
   return {
     createTransport: () => new ChatTransport(),
     authorize: (id, key, signal) => authorizeChat(id, key, signal, chatScope),
@@ -67,6 +68,11 @@ export function browserChatEnvironment(chatScope?: string): ChatSessionEnvironme
     schedule: (callback, delay) => {
       const timer = setTimeout(callback, delay);
       return () => clearTimeout(timer);
+    },
+    subscribeOnline: (callback) => {
+      const target = typeof window === 'undefined' ? globalThis : window;
+      target.addEventListener('online', callback);
+      return () => target.removeEventListener('online', callback);
     },
   };
 }
@@ -99,8 +105,9 @@ export class ChatSession {
   private generation = 0;
   private wanted = false;
   private attempts = 0;
-  private rateLimitDelayMs = 0;
+  private rateLimitUntil = 0;
   private cancelReconnect?: () => void;
+  private unsubscribeOnline?: () => void;
   private deliveries = new Map<string, () => void>();
   // Only IDs and channel permissions survive a disconnect. Message bodies stay in the originating UI.
   private unconfirmed = new Map<string, UnconfirmedDelivery>();
@@ -108,7 +115,7 @@ export class ChatSession {
   constructor(
     private readonly owner: string,
     private readonly observer: ChatSessionObserver,
-    private readonly environment: ChatSessionEnvironment = browserChatEnvironment(),
+    private readonly environment: ChatSessionEnvironment,
   ) {}
 
   get hasConnection(): boolean {
@@ -150,14 +157,19 @@ export class ChatSession {
   }
 
   retry(): void {
-    if (this.connection && this.wanted) {
-      this.recover();
-      return;
-    }
+    if (this.access) return;
     this.wanted = true;
+    // Listen in the realm that owns the socket, once for all tabs sharing a worker.
+    this.unsubscribeOnline ??= this.environment.subscribeOnline?.(this.networkRestored);
     this.attempts = 0;
-    if (!this.connection) this.dial();
+    this.dial();
   }
+
+  private readonly networkRestored = () => {
+    if (!this.wanted) return;
+    this.attempts = 0;
+    this.dial();
+  };
 
   recover(): void {
     if (!this.wanted) return;
@@ -174,7 +186,9 @@ export class ChatSession {
 
   stop(): void {
     this.wanted = false;
-    this.rateLimitDelayMs = 0;
+    this.rateLimitUntil = 0;
+    this.unsubscribeOnline?.();
+    this.unsubscribeOnline = undefined;
     this.unconfirmed.clear();
     this.generation++;
     this.cancelReconnect?.();
@@ -289,7 +303,7 @@ export class ChatSession {
       if (!this.current(connection) || connection.confirmed || result.ok) return;
       const terminal = result.status === 401 || result.status === 403;
       if (result.status === 429)
-        this.rateLimitDelayMs = result.retryAfterMs ?? DEFAULT_RATE_LIMIT_RETRY_MS;
+        this.rateLimitUntil = this.environment.now() + (result.retryAfterMs ?? DEFAULT_RATE_LIMIT_RETRY_MS);
       if (terminal) this.wanted = false;
       this.update({ status: terminal ? 'error' : 'reconnecting', error: result.error });
       if (terminal) this.observer.onRefreshAccount();
@@ -302,9 +316,23 @@ export class ChatSession {
     }
   }
 
+  private scheduleReconnect(delay: number): void {
+    this.cancelReconnect?.();
+    this.cancelReconnect = this.environment.schedule(() => {
+      this.cancelReconnect = undefined;
+      this.dial();
+    }, delay);
+  }
+
   private dial(): void {
-    if (!this.wanted || this.rateLimitDelayMs) return;
-    const reconnecting = Boolean(this.connection || this.attempts);
+    if (!this.wanted) return;
+    const cooldown = this.rateLimitUntil - this.environment.now();
+    if (cooldown > 0) {
+      if (!this.cancelReconnect) this.scheduleReconnect(cooldown);
+      return;
+    }
+    this.rateLimitUntil = 0;
+    const reconnecting = this.state.status === 'reconnecting' || this.connection !== null;
     const generation = ++this.generation;
     this.cancelReconnect?.();
     this.cancelReconnect = undefined;
@@ -340,12 +368,8 @@ export class ChatSession {
       }
       this.update({ status: 'reconnecting', error: this.state.error });
       const backoff = Math.min(30_000, 1000 * 2 ** Math.min(this.attempts++, 5));
-      const delay = Math.max(backoff, this.rateLimitDelayMs) + Math.random() * 750;
-      this.cancelReconnect = this.environment.schedule(() => {
-        this.cancelReconnect = undefined;
-        this.rateLimitDelayMs = 0;
-        this.dial();
-      }, delay);
+      const delay = Math.max(backoff, this.rateLimitUntil - this.environment.now()) + Math.random() * 750;
+      this.scheduleReconnect(delay);
     };
     transport.onerror = (failure) => {
       if (!this.current(connection) || !this.wanted) return;

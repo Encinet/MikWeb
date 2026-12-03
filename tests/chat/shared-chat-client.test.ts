@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CHAT_SIGNING_KEY_BYTES } from '@/modules/chat/lib/connection/chat-keys';
 import type { PageCommand, WorkerUpdate } from '@/modules/chat/lib/connection/chat-port';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
 import type { ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
@@ -99,7 +100,7 @@ test('a tab keeps a responsive shared worker and redials locally when it stops a
   }
   const key = 'NEXT_PUBLIC_WEB_CHAT_PUBLIC_KEY';
   const original = process.env[key];
-  process.env[key] = Buffer.alloc(65).toString('base64url');
+  process.env[key] = Buffer.alloc(CHAT_SIGNING_KEY_BYTES).toString('base64url');
   const states: string[] = [];
   const tab = createPageChat(OWNER, 'a'.repeat(43), {
     onConnection(state) {
@@ -127,6 +128,12 @@ test('a tab keeps a responsive shared worker and redials locally when it stops a
   t.mock.timers.tick(15_000);
   assert.deepEqual(commands.at(-1), { type: 'probe' });
   update(new MessageEvent('message', { data: { type: 'probe' } }));
+
+  const beforeOnline = commands.length;
+  globals.window.dispatchEvent(new Event('online'));
+  assert.deepEqual(commands.slice(beforeOnline), [{ type: 'probe' }]);
+  update(new MessageEvent('message', { data: { type: 'probe' } }));
+
   t.mock.timers.tick(15_000);
   assert.equal(dials, 0);
   assert.deepEqual(commands.at(-1), { type: 'probe' });

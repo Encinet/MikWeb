@@ -1,10 +1,11 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+
 import type { HistorySearchPage, HistorySearchQuery } from '../../lib/history/chat-history-search';
 import { searchChatHistory } from '../../lib/history/chat-history-search';
 
 const EMPTY: HistorySearchPage = { messages: [], hasMore: false };
-export function useChatHistorySearch(query: HistorySearchQuery | null) {
+export function useChatHistorySearch(query: HistorySearchQuery | null, archiveRevision = 0) {
   const [state, setState] = useState({
     query: null as HistorySearchQuery | null,
     page: EMPTY,
@@ -17,7 +18,12 @@ export function useChatHistorySearch(query: HistorySearchQuery | null) {
       setState({ query: null, page: EMPTY, loading: false, failed: false });
       return;
     }
-    setState({ query, page: EMPTY, loading: true, failed: false });
+    setState((previous) => ({
+      query,
+      page: previous.query === query ? previous.page : EMPTY,
+      loading: true,
+      failed: false,
+    }));
     let active = true;
     let pending = false;
     let task: Worker | null | undefined;
@@ -38,14 +44,26 @@ export function useChatHistorySearch(query: HistorySearchQuery | null) {
       const done = (page: HistorySearchPage) => {
         pending = false;
         if (!active) return;
-        setState((previous) => ({
-          query,
-          page: append
-            ? { ...page, messages: [...previous.page.messages, ...page.messages] }
-            : page,
-          loading: false,
-          failed: false,
-        }));
+        setState((previous) => {
+          const before = page.before;
+          // Keep already displayed older hits while rechecking the first page.
+          const messages = append
+            ? [
+                ...new Map(
+                  [...previous.page.messages, ...page.messages].map((message) => [
+                    message.id,
+                    message,
+                  ]),
+                ).values(),
+              ]
+            : page.hasMore && before
+              ? [
+                  ...page.messages,
+                  ...previous.page.messages.filter((message) => message.order < before),
+                ]
+              : page.messages;
+          return { query, page: { ...page, messages }, loading: false, failed: false };
+        });
       };
       const fail = () => {
         pending = false;
@@ -67,7 +85,7 @@ export function useChatHistorySearch(query: HistorySearchQuery | null) {
       task?.terminate();
       request.current = null;
     };
-  }, [query]);
+  }, [query, archiveRevision]);
   const valid = state.query === query;
   const more = useCallback(() => {
     if (query && valid && state.page.hasMore && !state.loading)

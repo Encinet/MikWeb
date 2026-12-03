@@ -2,6 +2,47 @@ import { z } from 'zod';
 import type { ChatServerEvent } from '@/modules/chat/model/chat-protocol';
 import { historyToken } from '@/modules/chat/model/chat-protocol';
 export type HistoryChannel = 'public' | 'staff' | 'private';
+
+export interface ServerHistoryState {
+  attempts?: number;
+  retryAt?: number;
+  loading: boolean;
+  failed: boolean;
+  count: number;
+  backfilling: boolean;
+  revision?: number;
+}
+
+export type ServerHistory = Partial<Record<HistoryChannel, ServerHistoryState>>;
+export type HistorySyncStatus = 'checking' | 'syncing' | 'current' | 'failed' | 'paused';
+
+export function historyChannels(staff: boolean): HistoryChannel[] {
+  return staff ? ['public', 'private', 'staff'] : ['public', 'private'];
+}
+
+export function historySyncStatus(
+  state: ServerHistoryState | undefined,
+  online: boolean,
+): HistorySyncStatus {
+  if (!online) return 'paused';
+  if (!state) return 'checking';
+  if (state.failed) return 'failed';
+  if (!state.loading) return 'current';
+  return state.backfilling || state.count > 0 ? 'syncing' : 'checking';
+}
+
+export function historySyncOverview(
+  history: ServerHistory,
+  channels: HistoryChannel[],
+  online: boolean,
+): HistorySyncStatus {
+  if (!online) return 'paused';
+  const states = channels.map((channel) => historySyncStatus(history[channel], true));
+  if (states.includes('failed')) return 'failed';
+  if (states.includes('syncing')) return 'syncing';
+  return states.includes('checking') ? 'checking' : 'current';
+}
+
 const positionSchema = z.strictObject({
   checkpoint: historyToken.optional(),
   page: historyToken.optional(),

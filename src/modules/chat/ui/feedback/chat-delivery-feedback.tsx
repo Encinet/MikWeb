@@ -18,6 +18,9 @@ export function ChatDeliveryFeedback({
   const problem = message.status === 'failed' || message.status === 'unknown';
   const errorKey = message.error ? `errors.${message.error}` : null;
   const label = t(`delivery.${message.status}`);
+  const detail = errorKey
+    ? t(hasTranslationKey(t, errorKey) ? errorKey : 'errors.default')
+    : message.status === 'unknown' ? t('delivery.unknownHint') : null;
   return (
     <>
       <span className="chat-delivery-indicator" title={label} aria-hidden="true">
@@ -32,12 +35,10 @@ export function ChatDeliveryFeedback({
       {problem ? (
         <div className="chat-delivery-feedback">
           <p role="status">
-            {label}
-            {errorKey
-              ? ` · ${t(hasTranslationKey(t, errorKey) ? errorKey : 'errors.default')}`
-              : ''}
+            <strong>{label}</strong>
+            {detail ? <span>{detail}</span> : null}
           </p>
-          <button type="button" className="chat-text-button" onClick={() => onRestore(message)}>
+          <button type="button" className="chat-notice-action" onClick={() => onRestore(message)}>
             {t('restoreDraft')}
           </button>
         </div>

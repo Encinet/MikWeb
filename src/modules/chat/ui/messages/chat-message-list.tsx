@@ -1,6 +1,6 @@
 'use client';
 
-import { Hash, MessageCircle, Server, Shield } from 'lucide-react';
+import { HardDrive, Hash, MessageCircle, RotateCw, Server, Shield } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,6 +15,8 @@ import {
   chatTimelineKey,
   chatDayKey as dayKey,
 } from '@/modules/chat/model/chat-timeline';
+import type { HistorySyncStatus } from '@/modules/chat/model/history/chat-history-sync';
+import { ChatNotice } from '@/modules/chat/ui/feedback/chat-notice';
 import { ChatActivityGroup } from '@/modules/chat/ui/messages/chat-activity-group';
 import type { ChatMessageActionHandlers } from '@/modules/chat/ui/messages/chat-message-actions';
 import { ChatMessageContent } from '@/modules/chat/ui/messages/chat-message-content';
@@ -25,6 +27,7 @@ import { useChatMessageContent } from '@/modules/chat/ui/messages/use-chat-messa
 import { useChatReadTracker } from '@/modules/chat/ui/messages/use-chat-read-tracker';
 import type { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
 import MinecraftAvatar from '@/modules/player/ui/minecraft-avatar';
+import { ProgressRing } from '@/shared/ui/feedback/loading-state';
 
 const PAGE_SIZE = 100;
 export interface ChatMessageJump {
@@ -48,7 +51,8 @@ interface Props extends ChatMessageActionHandlers {
   onRestore: (message: PendingChatMessage) => void;
   onJumpComplete: (sequence: number) => void;
   showActivity: boolean;
-  syncing?: boolean;
+  historyStatus: HistorySyncStatus;
+  loadingLocal?: boolean;
   hasMoreLocal?: boolean;
   hasNewerLocal?: boolean;
   onLoadLater?: () => void;
@@ -77,7 +81,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   showActivity,
   onMention,
   onPrivate,
-  syncing,
+  historyStatus,
+  loadingLocal = false,
   hasMoreLocal,
   hasNewerLocal,
   onLoadLater,
@@ -90,6 +95,8 @@ export const ChatMessageList = memo(function ChatMessageList({
 }: Props) {
   const t = useTranslations('chat');
   const locale = useLocale();
+  const syncingHistory = historyStatus === 'checking' || historyStatus === 'syncing';
+  const loading = loadingLocal || syncingHistory;
   const [boundary, setBoundary] = useState(unread?.firstId);
   const [revealedActivityId, setRevealedActivityId] = useState(jump?.messageId ?? null);
   const timeline = useMemo(
@@ -210,7 +217,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   useLayoutEffect(() => {
     const root = scroll.log.current;
     const anchor = pageAnchor.current;
-    if (root && anchor && !syncing) {
+    if (root && anchor && !loadingLocal) {
       if (anchor.direction === 'before' && start > 0) {
         setStartId(timeline[0]?.id ?? null);
         return;
@@ -237,7 +244,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       initial.current = false;
       if (!scroll.initialView() && boundary) scroll.toMessage(boundary);
     }
-  }, [conversation, jump, start, scroll, boundary, syncing, timeline]);
+  }, [conversation, jump, start, scroll, boundary, loadingLocal, timeline]);
 
   // Run after modal cleanup so the destination is no longer inert and can receive focus.
   useEffect(() => {
@@ -288,6 +295,11 @@ export const ChatMessageList = memo(function ChatMessageList({
       : destination.channel === 'staff'
         ? Shield
         : MessageCircle;
+  const emptyLabel = loadingLocal
+    ? 'history.readingLocal'
+    : syncingHistory
+      ? 'history.timelineLoading'
+      : historyStatus === 'current' ? 'emptyHistory' : 'history.noAvailableMessages';
   return (
     <div className="chat-stream">
       <div
@@ -296,8 +308,8 @@ export const ChatMessageList = memo(function ChatMessageList({
         role="log"
         tabIndex={-1}
         aria-label={title}
-        aria-live={syncing ? 'off' : 'polite'}
-        aria-busy={syncing}
+        aria-live={loading ? 'off' : 'polite'}
+        aria-busy={loading}
         aria-relevant="additions text"
         onScroll={scroll.onScroll}
         onPointerDownCapture={(event) => finishChatRegrouping(event.currentTarget)}
@@ -309,7 +321,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             <button
               type="button"
               className="chat-history-more"
-              disabled={syncing}
+              disabled={loadingLocal}
               onClick={() => {
                 if (start === 0) {
                   capturePageAnchor('before');
@@ -328,16 +340,19 @@ export const ChatMessageList = memo(function ChatMessageList({
             </button>
           ) : null}
           {localFailed ? (
-            <button type="button" className="chat-history-more" onClick={onRetryLocal}>
-              {t('retryHistory')}
-            </button>
+            <ChatNotice icon={HardDrive} role="status" message={t('history.localFailed')}>
+              <button type="button" className="chat-notice-action" onClick={onRetryLocal}>
+                <RotateCw size={14} aria-hidden="true" />
+                {t('history.retryLocal')}
+              </button>
+            </ChatNotice>
           ) : null}
-          {!timeline.length && !pending.length && !syncing ? (
+          {!timeline.length && !pending.length && !localFailed ? (
             <div className="chat-empty">
               <span className="chat-empty__mark" aria-hidden="true">
-                <RoomIcon size={32} strokeWidth={1.25} />
+                {loading ? <ProgressRing /> : <RoomIcon size={30} strokeWidth={1.5} />}
               </span>
-              <p>{t('emptyHistory')}</p>
+              <p>{t(emptyLabel)}</p>
             </div>
           ) : null}
           {groups.flatMap((group, index) => {
@@ -410,7 +425,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             <button
               type="button"
               className="chat-history-more"
-              disabled={syncing}
+              disabled={loadingLocal}
               onClick={() => {
                 capturePageAnchor('after');
                 onLoadLater?.();

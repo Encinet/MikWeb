@@ -4,8 +4,9 @@ import { RotateCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import type { ReactNode } from 'react';
-import { Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 
+import { isChatScope } from '@/modules/auth/model/auth-validation';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import { ChatGate } from '@/modules/chat/ui/chat-gate';
 import { Link } from '@/shared/i18n/navigation';
@@ -16,25 +17,32 @@ export function ChatPage({ appearance }: { appearance: ReactNode }) {
   const { account, isLoading, verified, refresh } = useAuth();
   const t = useTranslations('chat');
   const commonT = useTranslations('common');
-  if (account && verified)
+  const hasChatScope = isChatScope(account?.chatScope);
+  const needsChatScope = Boolean(verified && account && !hasChatScope);
+  useEffect(() => {
+    if (needsChatScope) void refresh().catch(() => undefined);
+  }, [needsChatScope, refresh]);
+
+  if (account && hasChatScope && verified)
     return (
       <Suspense fallback={<ChatGate state="pending" message={commonT('states.loading')} />}>
         <ChatWorkspace key={account.playerUuid} account={account} appearance={appearance} />
       </Suspense>
     );
+  const signedOut = verified && !account;
   return (
     <ChatGate
-      state={isLoading ? 'pending' : verified ? 'signed-out' : 'error'}
+      state={isLoading ? 'pending' : signedOut ? 'signed-out' : 'error'}
       message={
         isLoading
           ? t('status.authorizing')
-          : verified
+          : signedOut
             ? undefined
             : t('errors.auth_upstream_unavailable')
       }
     >
       {!isLoading ? (
-        verified ? (
+        signedOut ? (
           <Link href="/login" className="chat-primary">
             {commonT('actions.login')}
           </Link>

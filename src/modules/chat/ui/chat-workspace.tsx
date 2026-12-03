@@ -24,13 +24,20 @@ import { keepChatWorkspace } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import { destinationKey } from '@/modules/chat/model/chat-destination';
-import { chatWorkspaceFeedback } from '@/modules/chat/model/chat-feedback';
+import { chatConnectionLabel, chatWorkspaceFeedback } from '@/modules/chat/model/chat-feedback';
 import { chatInputHistory } from '@/modules/chat/model/chat-input-history';
+import type { ChatPresenceStatus } from '@/modules/chat/model/chat-presence';
 import { channelPlayers } from '@/modules/chat/model/chat-presence';
+import type { ChatPeer } from '@/modules/chat/model/chat-protocol';
 import { messageConversation } from '@/modules/chat/model/chat-protocol';
 import { messageCursor } from '@/modules/chat/model/chat-reading';
 import type { ChatSearchCriteria } from '@/modules/chat/model/chat-search';
 import { emptyChatSearch } from '@/modules/chat/model/chat-search';
+import {
+  historyChannels,
+  historySyncOverview,
+  historySyncStatus,
+} from '@/modules/chat/model/history/chat-history-sync';
 import { useChatHistoryWindow } from '@/modules/chat/model/history/use-chat-history-window';
 import { useChatNotifications } from '@/modules/chat/model/use-chat-notifications';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
@@ -40,7 +47,7 @@ import { useChatWorkspace } from '@/modules/chat/model/workspace/use-chat-worksp
 import { ChatGate } from '@/modules/chat/ui/chat-gate';
 import { ChatPanel } from '@/modules/chat/ui/chat-panel';
 import { ChatComposer } from '@/modules/chat/ui/composer/chat-composer';
-import { ChatConnectionBanner } from '@/modules/chat/ui/feedback/chat-connection-banner';
+import { ChatWorkspaceStatus } from '@/modules/chat/ui/feedback/chat-workspace-status';
 import type { ChatMessageJump } from '@/modules/chat/ui/messages/chat-message-list';
 import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
@@ -63,6 +70,7 @@ const ChatSettings = dynamic(() =>
 );
 
 type ChatPanelMode = 'search' | 'players' | 'participants';
+const NO_PLAYERS: ChatPeer[] = [];
 
 export function ChatWorkspace({
   account,
@@ -169,10 +177,13 @@ export function ChatWorkspace({
     },
     [selectConversation, scroll.log],
   );
-  const players = chat.presence.players;
+  const online = chat.connection.status === 'online';
+  const presence = online ? chat.presence : null;
+  const presenceStatus: ChatPresenceStatus = presence ? 'ready' : online ? 'loading' : 'unavailable';
+  const players = presence?.players ?? NO_PLAYERS;
   const participants = useMemo(
-    () => channelPlayers(chat.presence, selected, owner),
-    [chat.presence, selected, owner],
+    () => (presence ? channelPlayers(presence, selected, owner) : NO_PLAYERS),
+    [presence, selected, owner],
   );
   const mentionPlayers = useMemo(
     () => participants.filter((player) => player.playerUuid !== owner),
@@ -198,13 +209,6 @@ export function ChatWorkspace({
     (text: string) => mutate({ type: 'draft', key, text, at: Date.now() }),
     [mutate, key],
   );
-  const online = chat.connection.status === 'online';
-  const historyStates = Object.values(chat.serverHistory);
-  const syncingHistory = historyStates.some(
-    (state) => state.loading && (state.backfilling || state.count > 0),
-  );
-  const historySyncFailed = historyStates.some((state) => state.failed);
-  const syncedCount = historyStates.reduce((count, state) => count + state.count, 0);
   const workspaceVisible = keepChatWorkspace(chat.connection, chat.hasConnected);
   useEffect(() => {
     if (!workspaceVisible || overlay !== null) return;
@@ -233,10 +237,13 @@ export function ChatWorkspace({
     selected.channel === 'private'
       ? players.find((player) => player.playerUuid === selected.targetUuid)
       : null;
-  const available =
-    online &&
-    (selected.channel !== 'private' || Boolean(peer)) &&
-    (selected.channel !== 'staff' || chat.staff);
+  const channelAllowed = selected.channel !== 'staff' || chat.staff;
+  const available = online && channelAllowed && (selected.channel !== 'private' || Boolean(peer));
+  const conversationSync = historySyncStatus(
+    chat.serverHistory[selected.channel],
+    online && channelAllowed,
+  );
+  const conversationArchiveRevision = chat.serverHistory[selected.channel]?.revision ?? 0;
   const title =
     selected.channel === 'private'
       ? (peer?.name ?? selected.name)
@@ -246,6 +253,7 @@ export function ChatWorkspace({
     error: chat.error,
     channel: selected.channel,
     recipientOnline: Boolean(peer),
+    presenceStatus,
     staff: chat.staff,
   });
   const historyWindow = useChatHistoryWindow({
@@ -253,9 +261,10 @@ export function ChatWorkspace({
     conversation: key,
     epoch: chat.historyEpoch,
     recent: chat.messages,
-    allowed: selected.channel !== 'staff' || chat.staff,
+    allowed: channelAllowed,
     latest: chat.latestMessages.find((message) => messageConversation(message, owner) === key),
     target: jump?.conversation === key ? jump.messageId : undefined,
+    archiveRevision: conversationArchiveRevision,
     read: chat.loadLocalWindow,
   });
   const visible = historyWindow.messages;
@@ -337,22 +346,20 @@ export function ChatWorkspace({
     // Match the workspace's split-view breakpoint; narrow screens return to the message.
     if (!window.matchMedia('(min-width: 1180px)').matches) setPanel(null);
   };
-  const connectionStatus = chat.connection.status;
   if (!workspaceVisible) {
     const { connection } = chat;
     const failed = connection.status === 'error';
+    const limited = connection.error === 'rate_limited';
     return (
       <ChatGate
         state={failed ? 'error' : 'pending'}
         message={
-          connection.error
+          failed
             ? errorText(connection.error)
-            : t(
-                `status.${connectionStatus === 'idle' || connectionStatus === 'online' ? 'authorizing' : connectionStatus}`,
-              )
+            : t(limited ? 'connection.rateLimited' : chatConnectionLabel(connection))
         }
       >
-        {failed ? (
+        {failed || (connection.status === 'reconnecting' && !limited) ? (
           <button type="button" className="chat-primary" onClick={chat.retry}>
             <RotateCw size={15} aria-hidden="true" />
             {commonT('actions.retry')}
@@ -374,7 +381,7 @@ export function ChatWorkspace({
       privatePanelId={playerPanelId}
       privatePanelOpen={panel === 'players'}
       drafts={workspace.drafts}
-      online={online}
+      presenceStatus={presenceStatus}
       onPin={(thread) =>
         mutate({
           type: 'pin',
@@ -399,17 +406,21 @@ export function ChatWorkspace({
       <span aria-hidden="true">
         <MinecraftAvatar uuid={owner} name={account.currentName} size={28} />
       </span>
-      <div>
-        <strong>{account.currentName}</strong>
-        <span className="chat-connection-status" data-state={connectionStatus}>
-          <span className="chat-connection-dot" aria-hidden="true" />
-          {connectionStatus === 'online'
-            ? commonT('states.online')
-            : t(`status.${connectionStatus === 'idle' ? 'connecting' : connectionStatus}`)}
-        </span>
-      </div>
+      <strong>{account.currentName}</strong>
     </div>
   );
+  const playersLabel =
+    presenceStatus === 'ready'
+      ? t('onlinePlayers', { count: participants.length })
+      : t('participants');
+  const allHistory = searchCriteria.scope === 'all';
+  const channels = historyChannels(chat.staff);
+  const searchArchiveRevision = allHistory
+    ? Math.max(...channels.map((channel) => chat.serverHistory[channel]?.revision ?? 0))
+    : conversationArchiveRevision;
+  const searchSync = allHistory
+    ? historySyncOverview(chat.serverHistory, channels, online)
+    : conversationSync;
 
   return (
     <section
@@ -458,7 +469,7 @@ export function ChatWorkspace({
               <h1 title={title}>{title}</h1>
               {selected.channel === 'private' && peer ? (
                 <div className="chat-private-presence">
-                  <PeerPresence player={peer} />
+                  <PeerPresence player={peer} showLabels />
                 </div>
               ) : null}
             </div>
@@ -468,8 +479,8 @@ export function ChatWorkspace({
               <button
                 type="button"
                 className="chat-icon-button chat-online-button"
-                aria-label={t('onlinePlayers', { count: participants.length })}
-                title={t('onlinePlayers', { count: participants.length })}
+                aria-label={playersLabel}
+                title={playersLabel}
                 aria-expanded={panel === 'participants'}
                 aria-controls={playerPanelId}
                 onClick={(event) => {
@@ -484,7 +495,7 @@ export function ChatWorkspace({
                 }}
               >
                 <Users size={18} aria-hidden="true" />
-                <span>{participants.length}</span>
+                {presenceStatus === 'ready' ? <span>{participants.length}</span> : null}
               </button>
             ) : null}
             <button
@@ -516,39 +527,16 @@ export function ChatWorkspace({
           </div>
         </header>
 
-        {!online ? (
-          <ChatConnectionBanner connection={chat.connection} onRetry={chat.retry} />
-        ) : null}
-        {feedback.error ? (
-          <p className="chat-feedback" role="alert">
-            {errorText(feedback.error)}
-          </p>
-        ) : null}
-        {(chat.storageFailed || workspaceStorageFailed) && overlay !== 'settings' ? (
-          <p className="chat-feedback" role="status">
-            {t('storageFailed')}
-          </p>
-        ) : null}
-        {syncingHistory ? (
-          <p className="chat-feedback" role="status">
-            {t('syncingHistory', { count: syncedCount })}
-          </p>
-        ) : historySyncFailed && online ? (
-          <div className="chat-feedback" role="status">
-            <span>{t('historySyncFailed')}</span>{' '}
-            <button
-              type="button"
-              className="ui-action-button"
-              onClick={() => {
-                void chat.loadServerHistory('public');
-                void chat.loadServerHistory('private');
-                if (chat.staff) void chat.loadServerHistory('staff');
-              }}
-            >
-              {t('retryHistory')}
-            </button>
-          </div>
-        ) : null}
+        <ChatWorkspaceStatus
+          connection={chat.connection}
+          history={chat.serverHistory}
+          staff={chat.staff}
+          error={feedback.error}
+          errorText={errorText}
+          storageFailed={(chat.storageFailed || workspaceStorageFailed) && overlay !== 'settings'}
+          onRetryConnection={chat.retry}
+          onRetryHistory={chat.retryServerHistory}
+        />
 
         <ChatMessageList
           key={`messages:${viewKey}`}
@@ -569,7 +557,8 @@ export function ChatWorkspace({
           showActivity={preferences.showActivity}
           onMention={mention}
           onPrivate={startPrivate}
-          syncing={syncingHistory || historyWindow.loading}
+          historyStatus={conversationSync}
+          loadingLocal={historyWindow.loading}
           hasMoreLocal={historyWindow.hasMore}
           onLoadEarlier={historyWindow.earlier}
           hasNewerLocal={historyWindow.hasNewer}
@@ -619,6 +608,8 @@ export function ChatWorkspace({
               messages={chat.messages}
               owner={owner}
               conversation={selected}
+              historyStatus={searchSync}
+              archiveRevision={searchArchiveRevision}
               onChoose={chooseSearchResult}
             />
           </Suspense>
@@ -633,6 +624,7 @@ export function ChatWorkspace({
         query={playerQuery}
         onQueryChange={setPlayerQuery}
         players={panel === 'participants' ? participants : recipients}
+        presenceStatus={presenceStatus}
         owner={owner}
         onChoose={choose}
         onClose={closePanel}
@@ -647,7 +639,7 @@ export function ChatWorkspace({
           data-chat-side-open={(panel === null && preferences.membersVisible) || undefined}
         >
           <div className="chat-participants-heading">
-            <h2>{t('onlinePlayers', { count: participants.length })}</h2>
+            <h2>{playersLabel}</h2>
             <button
               type="button"
               className="chat-icon-button"
@@ -662,7 +654,8 @@ export function ChatWorkspace({
             players={participants}
             owner={owner}
             onChoose={choose}
-            emptyText={t('nobodyOnline')}
+            emptyText={t(presenceStatus === 'ready' ? 'nobodyOnline' : `presence.${presenceStatus}`)}
+            loading={presenceStatus === 'loading'}
           />
         </aside>
       ) : null}

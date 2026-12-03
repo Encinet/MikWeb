@@ -1,3 +1,4 @@
+import { isChatScope } from '@/modules/auth/model/auth-validation';
 import type { ChatConnection } from '../../model/chat-connection';
 import type { ChatMessage } from '../../model/chat-protocol';
 import { saveHistory } from '../history/chat-history';
@@ -48,7 +49,7 @@ export class SharedChatHost {
   }
 
   private attach(port: MessagePort, owner: string, scope: string) {
-    if (!/^[A-Za-z0-9_-]{43}$/.test(scope) || (this.session && (owner !== this.owner || scope !== this.scope))) {
+    if (!isChatScope(scope) || (this.session && (owner !== this.owner || scope !== this.scope))) {
       postUpdate(port, { type: 'connection', state: { status: 'error', error: 'session_changed' } });
       port.close();
       return;

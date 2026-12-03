@@ -17,6 +17,7 @@ import { OWNER } from '../chat/fixtures';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 const account: AuthAccount = {
+  chatScope: 'a'.repeat(43),
   playerUuid: OWNER,
   currentName: 'Player',
   role: 'member',

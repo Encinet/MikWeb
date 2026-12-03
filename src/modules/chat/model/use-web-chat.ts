@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { isStaffRole } from '@/modules/auth/model/auth-access';
+import { isChatScope } from '@/modules/auth/model/auth-validation';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import type { ChatHistoryQuery, ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
@@ -58,10 +59,10 @@ import { ChatHistoryRunner } from '@/modules/chat/model/history/chat-history-run
 import type {
   HistoryChannel,
   HistorySyncPositions,
+  ServerHistory,
 } from '@/modules/chat/model/history/chat-history-sync';
+import { historyChannels } from '@/modules/chat/model/history/chat-history-sync';
 import type { ChatWorkspaceState } from '@/modules/chat/model/workspace/chat-workspace';
-
-const EMPTY_PRESENCE: ChatPresence = { players: [], staffPlayers: [] };
 
 function mergeMessages(
   existing: ChatMessage[],
@@ -113,19 +114,6 @@ function mergeLatest(
   return [...latest.values()];
 }
 
-function historyChannels(staff: boolean): HistoryChannel[] {
-  return staff ? ['public', 'private', 'staff'] : ['public', 'private'];
-}
-
-interface ServerHistoryState {
-  attempts?: number;
-  retryAt?: number;
-  loading: boolean;
-  failed: boolean;
-  count: number;
-  backfilling: boolean;
-}
-
 type LiveMessageListener = (message: ChatUserMessage, access: () => ChatAccess | null) => void;
 
 export function useWebChat() {
@@ -136,7 +124,7 @@ export function useWebChat() {
   const [connection, setConnection] = useState<ChatConnection>({ status: 'idle' });
   const [hasConnected, setHasConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [presence, setPresence] = useState<ChatPresence>(EMPTY_PRESENCE);
+  const [presence, setPresence] = useState<ChatPresence | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [latestMessages, setLatestMessages] = useState<ChatMessage[]>([]);
   const [storedUnread, setStoredUnread] = useState<Map<string, ChatUnread>>(new Map());
@@ -148,8 +136,9 @@ export function useWebChat() {
   const [staff, setStaff] = useState(accountStaff);
   const [persist, setPersist] = useState(true);
   const [storageFailed, setStorageFailed] = useState(false);
-  const [serverHistory, setServerHistory] = useState<Record<string, ServerHistoryState>>({});
-  const serverPages = useRef<Record<string, ServerHistoryState>>({});
+  const [serverHistory, setServerHistory] = useState<ServerHistory>({});
+  const serverPages = useRef<ServerHistory>({});
+  const archiveRevision = useRef(0);
   const serverGeneration = useRef(0);
   const historyReads = useRef<AbortController | null>(null);
   const invalidateHistoryReads = useCallback(() => {
@@ -198,7 +187,7 @@ export function useWebChat() {
     resyncAfterPage.current.clear();
     serverPages.current = {};
     setServerHistory({});
-    setPresence(EMPTY_PRESENCE);
+    setPresence(null);
     setPending((current) =>
       current.map((message) =>
         message.status === 'sending' ? { ...message, status: 'unknown' } : message,
@@ -247,13 +236,17 @@ export function useWebChat() {
         lease.current?.epoch === epoch &&
         (channel !== 'staff' || allowedStaff.current);
       let initial = syncPositions.current[channel];
-      const backfilling = !initial || Boolean(initial.page);
+      let loadedSharedHistory = false;
       const attempts = serverPages.current[channel]?.attempts ?? 0;
       const update = (loading: boolean, failed = false, count = 0) => {
+        const revision =
+          !loading && lease.current?.persist && (count > 0 || loadedSharedHistory)
+            ? ++archiveRevision.current
+            : serverPages.current[channel]?.revision;
         serverPages.current = {
           ...serverPages.current,
           [channel]: {
-            loading, failed, count, backfilling,
+            loading, failed, count, revision, backfilling: !initial || Boolean(initial.page),
             ...(failed && {
               attempts: attempts + 1,
               retryAt: Date.now() + Math.min(60_000, 5000 * 2 ** Math.min(attempts, 4)) + Math.random() * 1000,
@@ -272,6 +265,7 @@ export function useWebChat() {
           if (!history) return;
           const snapshot = await loadHistory(history);
           if (!current()) return;
+          loadedSharedHistory = true;
           if (owner) {
             setLatestMessages(existing => mergeLatest(existing, snapshot.latest.filter(message => activeSession.accessFor(message)), owner, history));
             setStoredUnread(new Map([...snapshot.unread].filter(([key]) => key !== 'staff' || allowedStaff.current)));
@@ -414,6 +408,12 @@ export function useWebChat() {
     void coordinate();
   }, [loadServerHistory]);
 
+  const retryServerHistory = useCallback(() => {
+    loadServerHistories(
+      historyChannels(allowedStaff.current).filter((channel) => serverPages.current[channel]?.failed),
+    );
+  }, [loadServerHistories]);
+
   const applyPermissions = useCallback(
     (staff: boolean, current: () => boolean) => {
       if (!current() || !owner) return;
@@ -428,7 +428,7 @@ export function useWebChat() {
       }
       allowedStaff.current = staff;
       setStaff(staff);
-      if (!staff) setPresence((current) => ({ ...current, staffPlayers: [] }));
+      if (!staff) setPresence((current) => current && { ...current, staffPlayers: [] });
       if (!staff)
         updateReading((positions) => {
           if (!positions.has('staff')) return positions;
@@ -481,9 +481,9 @@ export function useWebChat() {
     const failed = historyChannels(staff).filter(channel =>
       serverHistory[channel]?.failed && !storageFailures.current.has(channel));
     if (!failed.length) return;
-    const next = Math.min(...failed.map(channel => serverHistory[channel].retryAt ?? 0));
+    const next = Math.min(...failed.map(channel => serverHistory[channel]?.retryAt ?? 0));
     const timer = setTimeout(() => {
-      loadServerHistories(failed.filter(channel => (serverHistory[channel].retryAt ?? 0) <= Date.now()));
+      loadServerHistories(failed.filter(channel => (serverHistory[channel]?.retryAt ?? 0) <= Date.now()));
     }, Math.max(0, Math.ceil(next - Date.now())));
     return () => clearTimeout(timer);
   }, [connection.status, staff, serverHistory, loadServerHistories]);
@@ -498,12 +498,10 @@ export function useWebChat() {
     document.addEventListener('visibilitychange', visible);
     window.addEventListener('pageshow', visible);
     window.addEventListener('focus', visible);
-    window.addEventListener('online', recover);
     return () => {
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('pageshow', visible);
       window.removeEventListener('focus', visible);
-      window.removeEventListener('online', recover);
     };
   }, []);
 
@@ -534,7 +532,7 @@ export function useWebChat() {
     setStorageFailed(false);
     allowedStaff.current = false;
     setStaff(false);
-    if (!owner || !verified) return;
+    if (!owner || !verified || !isChatScope(chatScope)) return;
     historyOwner.current = owner;
     const activeSession = createPageChat(owner, chatScope, {
       onConnection: setConnection,
@@ -801,6 +799,7 @@ export function useWebChat() {
         if (result?.error) setError(result.error);
         return false;
       }
+      setError(null);
       setPending((existing) => [
         ...existing.filter((message) => message.requestId !== result.requestId),
         {
@@ -978,6 +977,7 @@ export function useWebChat() {
     historyLease,
     serverHistory,
     loadServerHistory,
+    retryServerHistory,
     unread,
     markRead,
     pending,

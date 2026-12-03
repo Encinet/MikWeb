@@ -20,6 +20,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 const HISTORY = 2;
 const HISTORY_DONE = 4;
 const HISTORY_ABORT = 5;
+const MAX_HELLO_BYTES = 8 * 1024;
 const MAX_RECORDS = 16_384;
 const MAX_PENDING_BYTES = 32 * 1024;
 
@@ -67,7 +68,7 @@ export class ChatTransport {
   private readonly lifetime = new AbortController();
   private readonly exchanges = new Map<number, HistoryExchange>();
   private exchangeId = 0;
-  private finishKeys?: (enc: ArrayBuffer) => Promise<RecipientContext>;
+  private finishKeys?: Awaited<ReturnType<typeof beginChatKeys>>['finish'];
   private incoming?: RecipientContext;
   private outgoing?: SenderContext;
   private reading = Promise.resolve();
@@ -129,7 +130,11 @@ export class ChatTransport {
   private async receive(data: unknown, release: () => void): Promise<boolean> {
     const signal = this.lifetime.signal;
     if (!this.outgoing) {
-      if (typeof data !== 'string' || data.length > 512 || this.socket.protocol !== CHAT_PROTOCOL_VERSION)
+      if (
+        typeof data !== 'string' ||
+        data.length > MAX_HELLO_BYTES ||
+        this.socket.protocol !== CHAT_PROTOCOL_VERSION
+      )
         throw new Error('invalid_chat_hello');
       const hello: unknown = JSON.parse(data);
       if (!isRecord(hello)) throw new Error('invalid_chat_hello');
@@ -137,15 +142,17 @@ export class ChatTransport {
       this.socket.send(keys.reply);
       this.outgoing = keys.outgoing;
       this.finishKeys = keys.finish;
-      this.authorizationKey = keys.authorizationKey;
-      this.readyState = 'open';
-      this.onmessage?.({ type: 'hello', connectionId: keys.connectionId });
       return false;
     }
     if (!(data instanceof ArrayBuffer)) throw new Error('encrypted_chat_required');
     if (this.finishKeys) {
-      this.incoming = await this.finishKeys(data);
+      const { incoming, connectionId, authorizationKey } = await this.finishKeys(data);
+      signal.throwIfAborted();
       this.finishKeys = undefined;
+      this.incoming = incoming;
+      this.authorizationKey = authorizationKey;
+      this.readyState = 'open';
+      this.onmessage?.({ type: 'hello', connectionId });
       return false;
     }
     if (!this.incoming || this.received >= MAX_RECORDS) throw new Error('invalid_chat_sequence');

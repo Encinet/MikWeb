@@ -159,8 +159,7 @@
   }
 
   /* Opacity preserves menu bounds and message coordinates used by search jumps. */
-  .chat-feedback,
-  .chat-connection-banner,
+  .chat-status > .chat-notice,
   .chat-search-filters[open] > .chat-filter-fields {
     animation: chat-fade-in var(--chat-motion-state) ease-out;
   }

@@ -1,25 +1,28 @@
 'use client';
 
-import { Gamepad2, Globe } from 'lucide-react';
+import { Gamepad2, Globe, Users } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import type { ChatPeer } from '@/modules/chat/model/chat-protocol';
 import MinecraftAvatar from '@/modules/player/ui/minecraft-avatar';
+import { ProgressRing } from '@/shared/ui/feedback/loading-state';
 
 export function ChatPlayerList({
   players,
   owner,
   onChoose,
   emptyText,
+  loading = false,
 }: {
   players: ChatPeer[];
   owner: string;
   onChoose: (destination: ChatDestination) => void;
   emptyText: string;
+  loading?: boolean;
 }) {
   const t = useTranslations('chat');
   return (
-    <ul className="chat-people__list">
+    <ul className="chat-people__list" role="list">
       {players.map((player) => {
         const self = player.playerUuid === owner;
         const content = (
@@ -56,28 +59,39 @@ export function ChatPlayerList({
       })}
       {!players.length ? (
         <li className="chat-list-empty">
-          <p role="status">{emptyText}</p>
+          {loading ? <ProgressRing size="sm" /> : <Users size={17} aria-hidden="true" />}
+          <p role={loading ? undefined : 'status'}>{emptyText}</p>
         </li>
       ) : null}
     </ul>
   );
 }
 
-export function PeerPresence({ player }: { player: ChatPeer }) {
+export function PeerPresence({
+  player,
+  showLabels = false,
+}: {
+  player: ChatPeer;
+  showLabels?: boolean;
+}) {
   const t = useTranslations('chat');
+  const webLabel =
+    player.webConnections > 1
+      ? t('webCount', { count: player.webConnections })
+      : t('presence.web');
   return (
     <span className="chat-peer-presence">
       {player.game ? (
-        <span title={t('game')}>
+        <span title={showLabels ? undefined : t('game')}>
           <Gamepad2 size={13} aria-hidden="true" />
-          <span className="sr-only">{t('game')}</span>
+          <span className={showLabels ? undefined : 'sr-only'}>{t('game')}</span>
         </span>
       ) : null}
       {player.webConnections ? (
-        <span title={t('webCount', { count: player.webConnections })}>
+        <span title={showLabels ? undefined : webLabel}>
           <Globe size={12} aria-hidden="true" />
-          <span className="sr-only">{t('webCount', { count: player.webConnections })}</span>
-          {player.webConnections > 1 ? (
+          <span className={showLabels ? undefined : 'sr-only'}>{webLabel}</span>
+          {!showLabels && player.webConnections > 1 ? (
             <span aria-hidden="true">×{player.webConnections}</span>
           ) : null}
         </span>
