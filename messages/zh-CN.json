@@ -626,6 +626,7 @@
     "history": {
       "title": "历史同步",
       "statusLabel": "历史同步，{state}",
+      "statusWithCount": "{status}（{count}）",
       "state": {
         "checking": "检查中",
         "syncing": "同步中",
@@ -634,6 +635,7 @@
         "paused": "已暂停"
       },
       "processed": "本轮已处理 {count, plural, other {# 条}}",
+      "countShort": "{count, plural, other {# 条}}",
       "readingLocal": "正在读取本机记录…",
       "timelineLoading": "正在获取此会话的消息…",
       "noAvailableMessages": "暂无可显示的消息",

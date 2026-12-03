@@ -89,11 +89,20 @@
 .chat-history-status__trigger[aria-expanded="true"] .chat-history-status__chevron {
   transform: rotate(180deg);
 }
-.chat-history-status__label {
+.chat-history-status__label,
+.chat-history-status__count {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-history-status__trigger[data-has-count] .chat-history-status__label {
+  margin-inline-end: 0.25rem;
+}
+.chat-history-status__count {
+  color: var(--theme-text-muted-strong);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
 }
 .chat-history-status__trigger > .progress-ring,
 .chat-history-status__state > .progress-ring {
@@ -107,21 +116,6 @@
   padding: 0.7rem;
   border-radius: 1.15rem;
   box-shadow: 0 12px 36px var(--theme-shadow-modal-soft);
-}
-.chat-history-status__heading {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.55rem;
-  padding-inline-start: 0.25rem;
-}
-.chat-history-status__heading > .app-dialog-icon {
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.7rem;
-}
-.chat-history-status__heading > h2 {
-  font-size: 1rem;
 }
 .chat-history-status__panel > p {
   padding-inline: 0.25rem;
@@ -163,12 +157,15 @@
   padding: 0.6rem 0.25rem 0;
   border-block-start: 1px solid var(--chat-line);
 }
-@container chat-frame (max-height: 28rem) {
+@container chat-frame (max-height: 28rem) and (width > 30rem) {
   .chat-history-status {
     max-width: 55%;
   }
 }
 @container chat-frame (max-height: 28rem) and (max-width: 30rem) {
+  .chat-history-status__trigger {
+    min-height: 1.25rem;
+  }
   .chat-history-status__label {
     display: none;
   }
@@ -209,6 +206,7 @@
   font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
+.chat-action-popover:focus-visible,
 .chat-action-popover :is(button, a, select):focus-visible {
   outline: 2px solid var(--theme-accent-strong);
   outline-offset: -2px;
@@ -726,6 +724,9 @@
   }
 }
 @media (max-width: 380px) {
+  .chat-history-status__trigger[data-has-count] .chat-history-status__label {
+    display: none;
+  }
   .chat-workspace[data-channel="private"] .chat-room-mark {
     display: none;
   }

@@ -24,6 +24,7 @@ export function ChatMenuSurface({
   const surfaceProps = {
     ref: menu.setSurface,
     id: menu.id,
+    tabIndex: role === 'dialog' ? -1 : undefined,
     // An auto popover opened during a long press light-dismisses on that same pointerup.
     popover: menu.native ? (role === 'menu' ? 'manual' : 'auto') : undefined,
     'data-chat-menu-fallback': !menu.native || undefined,
@@ -48,7 +49,7 @@ export function ChatMenuSurface({
       if (event.key === 'Tab' && (role === 'menu' || !menu.native)) {
         const boundary = event.shiftKey ? controls[0] : controls[controls.length - 1];
         const anchor = menu.opener.current ?? menu.anchor.current;
-        if ((role === 'menu' || event.target === boundary) && anchor) {
+        if ((role === 'menu' || event.target === boundary || controls.length === 0) && anchor) {
           event.preventDefault();
           event.stopPropagation();
           const scope = anchor.closest('dialog[open]') ?? document;

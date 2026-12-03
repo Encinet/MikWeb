@@ -626,6 +626,7 @@
     "history": {
       "title": "History Sync",
       "statusLabel": "History sync, {state}",
+      "statusWithCount": "{status} ({count})",
       "state": {
         "checking": "Checking",
         "syncing": "Syncing",
@@ -634,6 +635,7 @@
         "paused": "Paused"
       },
       "processed": "{count, plural, one {# message processed} other {# messages processed}}",
+      "countShort": "{count, plural, one {# msg} other {# msgs}}",
       "readingLocal": "Reading local history…",
       "timelineLoading": "Loading messages for this conversation…",
       "noAvailableMessages": "No messages available",

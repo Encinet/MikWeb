@@ -103,7 +103,9 @@ export function useChatMenu(onOpen?: () => void, alignment: 'start' | 'end' = 'e
   );
   const opened = useEffectEvent(() => {
     onOpen?.();
-    surface.current?.querySelector<HTMLElement>(CHAT_MENU_CONTROLS)?.focus({ preventScroll: true });
+    const panel = surface.current;
+    const focusTarget = panel?.querySelector<HTMLElement>(CHAT_MENU_CONTROLS) ?? panel;
+    focusTarget?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
     if (!open) return;

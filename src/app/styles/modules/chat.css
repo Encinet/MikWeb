@@ -1353,6 +1353,12 @@ button.chat-peer:hover {
     min-height: 52px;
     padding-block: 0.25rem;
   }
+  .chat-compose-area,
+  .chat-compose {
+    padding-block: 0.25rem;
+  }
+}
+@container chat-frame (max-height: 28rem) and (width > 30rem) {
   .chat-room-copy {
     flex-direction: row;
     align-items: center;
@@ -1360,10 +1366,6 @@ button.chat-peer:hover {
   }
   .chat-room-heading {
     width: auto;
-  }
-  .chat-compose-area,
-  .chat-compose {
-    padding-block: 0.25rem;
   }
 }
 
