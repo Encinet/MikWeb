@@ -1,15 +1,16 @@
 'use client';
 
-import { Send } from 'lucide-react';
+import { Clock3, RotateCw, Send } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useId } from 'react';
+
+import type { ChatConnection } from '@/modules/chat/model/chat-connection';
+import { chatConnectionLabel } from '@/modules/chat/model/chat-feedback';
 import type { ChatInputHistoryEntry } from '@/modules/chat/model/chat-input-history';
 import type { ChatPeer } from '@/modules/chat/model/chat-protocol';
 import { CHAT_MESSAGE_MAX_LENGTH } from '@/modules/chat/model/chat-protocol';
-import type { useChatNotifications } from '@/modules/chat/model/use-chat-notifications';
 import { ChatMentionInput } from '@/modules/chat/ui/composer/chat-mention-input';
-import { ChatNotificationSuggestion } from '@/modules/chat/ui/feedback/chat-notification-suggestion';
 
 export function ChatComposer({
   title,
@@ -17,9 +18,12 @@ export function ChatComposer({
   inputRef,
   available,
   hint,
+  error,
+  connection,
+  connectionMessage,
   peers,
   history,
-  notifications,
+  onRetry,
   onChange,
   onSend,
 }: {
@@ -28,9 +32,12 @@ export function ChatComposer({
   inputRef: RefObject<HTMLInputElement | null>;
   available: boolean;
   hint: string | null;
+  error: string | null;
+  connection: ChatConnection;
+  connectionMessage: string | null;
   peers: ChatPeer[];
   history: ChatInputHistoryEntry[];
-  notifications: ReturnType<typeof useChatNotifications>;
+  onRetry: () => void;
   onChange: (value: string) => void;
   onSend: () => void;
 }) {
@@ -39,18 +46,31 @@ export function ChatComposer({
   const hintId = useId();
   const length = [...draft].length;
   const overLimit = length > CHAT_MESSAGE_MAX_LENGTH;
+  const canSend = available && Boolean(draft.trim()) && !overLimit;
+  const connected = connection.status === 'online';
+  const limited = connection.error === 'rate_limited';
+  const status = t(chatConnectionLabel(connection));
+  const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
+  const Icon = connected ? Send : limited ? Clock3 : RotateCw;
+  const placeholder = connected
+    ? (hint ?? t('composePlaceholder', { channel: title }))
+    : t('messagePlaceholder');
+  const actionError = error ?? (connection.status === 'error' ? connectionMessage : null);
   return (
     <div className="chat-compose-area">
       <form
         className="chat-compose chat-input-surface"
         onSubmit={(event) => {
           event.preventDefault();
-          onSend();
+          if (canSend) onSend();
         }}
       >
         <label htmlFor={composeId} className="sr-only">
           {t('composeLabel', { channel: title })}
         </label>
+        <span id={hintId} className="sr-only" role="status">
+          {connected ? (hint ?? status) : (connectionMessage ?? status)}
+        </span>
         <ChatMentionInput
           inputRef={inputRef}
           id={composeId}
@@ -59,8 +79,8 @@ export function ChatComposer({
           enabled={available}
           peers={peers}
           history={history}
-          describedBy={hint ? hintId : undefined}
-          placeholder={t('composePlaceholder', { channel: title })}
+          describedBy={hint || !connected ? hintId : undefined}
+          placeholder={placeholder}
         />
         {length > CHAT_MESSAGE_MAX_LENGTH * 0.8 ? (
           <span
@@ -71,21 +91,31 @@ export function ChatComposer({
           </span>
         ) : null}
         <button
-          className="chat-send"
-          type="submit"
-          aria-label={t('send')}
-          title={t('send')}
-          disabled={!available || !draft.trim() || overLimit}
+          className={connected ? 'chat-send' : 'chat-send chat-connection-action'}
+          type={connected ? 'submit' : 'button'}
+          aria-label={action}
+          aria-describedby={connected ? undefined : hintId}
+          title={connectionMessage ?? hint ?? action}
+          disabled={connected ? !canSend : limited}
+          onClick={
+            !connected && !limited
+              ? (event) => {
+                  // A fast reconnect can turn this control back into a submit button.
+                  event.preventDefault();
+                  onRetry();
+                }
+              : undefined
+          }
         >
-          <Send size={19} aria-hidden="true" />
+          <Icon size={connected ? 19 : 16} aria-hidden="true" />
+          {connected ? null : <span>{action}</span>}
         </button>
       </form>
-      {hint ? (
-        <p id={hintId} className="chat-compose-hint" role="status">
-          {hint}
+      {actionError ? (
+        <p className="chat-compose-error" role="alert">
+          {actionError}
         </p>
       ) : null}
-      {available ? <ChatNotificationSuggestion notifications={notifications} /> : null}
     </div>
   );
 }

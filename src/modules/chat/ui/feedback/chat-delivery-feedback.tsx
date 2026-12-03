@@ -1,7 +1,8 @@
 'use client';
 
-import { Check, CircleAlert } from 'lucide-react';
+import { Check, CircleAlert, Clock3, Undo2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import { hasTranslationKey } from '@/shared/i18n/has-translation-key';
 import { ProgressRing } from '@/shared/ui/feedback/loading-state';
@@ -20,33 +21,39 @@ export function ChatDeliveryFeedback({
   const label = t(`delivery.${message.status}`);
   const detail = errorKey
     ? t(hasTranslationKey(t, errorKey) ? errorKey : 'errors.default')
-    : message.status === 'unknown' ? t('delivery.unknownHint') : null;
+    : message.status === 'unknown'
+      ? t('delivery.unknownHint')
+      : null;
+  if (problem)
+    return (
+      <div className="chat-delivery-feedback" data-state={message.status}>
+        <p className="chat-delivery-feedback__copy" role="status">
+          {message.status === 'unknown' ? (
+            <Clock3 size={14} aria-hidden="true" />
+          ) : (
+            <CircleAlert size={14} aria-hidden="true" />
+          )}
+          <strong>{label}</strong>
+          {detail ? <span>{detail}</span> : null}
+        </p>
+        <button
+          type="button"
+          className="chat-text-button chat-delivery-restore"
+          onClick={() => onRestore(message)}
+        >
+          <Undo2 size={14} aria-hidden="true" />
+          {t('restoreDraft')}
+        </button>
+      </div>
+    );
   return (
     <>
       <span className="chat-delivery-indicator" title={label} aria-hidden="true">
-        {message.status === 'accepted' ? (
-          <Check size={12} />
-        ) : problem ? (
-          <CircleAlert size={12} />
-        ) : (
-          <ProgressRing size="sm" />
-        )}
+        {message.status === 'accepted' ? <Check size={12} /> : <ProgressRing size="sm" />}
       </span>
-      {problem ? (
-        <div className="chat-delivery-feedback">
-          <p role="status">
-            <strong>{label}</strong>
-            {detail ? <span>{detail}</span> : null}
-          </p>
-          <button type="button" className="chat-notice-action" onClick={() => onRestore(message)}>
-            {t('restoreDraft')}
-          </button>
-        </div>
-      ) : (
-        <span className="sr-only" role="status">
-          {label}
-        </span>
-      )}
+      <span className="sr-only" role="status">
+        {label}
+      </span>
     </>
   );
 }

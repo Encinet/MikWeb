@@ -30,7 +30,7 @@ const threadSchema = z.object({
 const preferencesSchema = z.object({
   density: z.enum(['comfortable', 'compact']).catch('comfortable'),
   showActivity: z.boolean().catch(true),
-  membersVisible: z.boolean().catch(true),
+  membersVisible: z.boolean().catch(false),
 });
 const workspaceSchema = z.object({
   drafts: z.record(conversationKey, draftSchema),
@@ -64,7 +64,7 @@ export function emptyChatWorkspace(preferences?: ChatPreferences): ChatWorkspace
     preferences: preferences ?? {
       density: 'comfortable',
       showActivity: true,
-      membersVisible: true,
+      membersVisible: false,
     },
   };
 }

@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useRef, useState } from 'react';
+
 import { registerChatNotificationWorker } from '@/modules/chat/lib/chat-notifications';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import { destinationKey, readChatDestination } from '@/modules/chat/model/chat-destination';
@@ -27,18 +28,6 @@ function enabled() {
       supported() &&
       Notification.permission === 'granted' &&
       localStorage.getItem(PREFERENCE) === 'on'
-    );
-  } catch {
-    return false;
-  }
-}
-
-function canSuggest() {
-  try {
-    return (
-      supported() &&
-      Notification.permission !== 'denied' &&
-      localStorage.getItem(PREFERENCE) === null
     );
   } catch {
     return false;
@@ -78,8 +67,6 @@ export function useChatNotifications(
   const t = useTranslations('chat');
   const [status, setStatus] = useState<'unsupported' | 'off' | 'on' | 'denied' | 'error'>('off');
   const [busy, setBusy] = useState(false);
-  const [suggestion, setSuggestion] = useState(false);
-  const eligible = useRef(false);
   const open = useRef(onOpen);
   const token = useRef('');
   const key = destinationKey(destination);
@@ -93,8 +80,6 @@ export function useChatNotifications(
     token.current = currentToken;
     setBusy(false);
     const sync = () => {
-      eligible.current = canSuggest();
-      if (!eligible.current) setSuggestion(false);
       if (!supported()) setStatus('unsupported');
       else if (Notification.permission === 'denied') setStatus('denied');
       else setStatus(enabled() ? 'on' : 'off');
@@ -144,10 +129,6 @@ export function useChatNotifications(
   }, [owner]);
 
   useEffect(() => {
-    if (active && destination.channel === 'private' && eligible.current) setSuggestion(true);
-  }, [active, destination.channel]);
-
-  useEffect(() => {
     let current = true;
     const request = status === 'on' ? worker() : registration;
     if (!request) return;
@@ -170,13 +151,11 @@ export function useChatNotifications(
     };
   }, [owner, key, status, active, staff]);
 
-  const dismissSuggestion = () => {
-    eligible.current = false;
-    setSuggestion(false);
+  const saveDisabledPreference = () => {
     try {
       localStorage.setItem(PREFERENCE, 'off');
     } catch {
-      // The dismissal still lasts for this open chat when storage is unavailable.
+      // The current tab can still update its status without local storage.
     }
   };
 
@@ -187,7 +166,7 @@ export function useChatNotifications(
     setBusy(true);
     try {
       if (status === 'on') {
-        dismissSuggestion();
+        saveDisabledPreference();
         setStatus('off');
         const value = await worker();
         value.active?.postMessage({ type: 'clear', owner });
@@ -198,15 +177,13 @@ export function useChatNotifications(
             : await Notification.requestPermission();
         if (!current()) return;
         if (permission !== 'granted') {
-          dismissSuggestion();
+          saveDisabledPreference();
           setStatus(permission === 'denied' ? 'denied' : 'off');
           return;
         }
         await worker();
         if (!current()) return;
         localStorage.setItem(PREFERENCE, 'on');
-        eligible.current = false;
-        setSuggestion(false);
         setStatus('on');
       }
     } catch {
@@ -223,7 +200,6 @@ export function useChatNotifications(
         (!message.mentioned && message.channel !== 'private')
       )
         return;
-      if (eligible.current && access()?.owner === owner) setSuggestion(true);
       if (status === 'error' || !enabled()) return;
       const destination = messageDestination(message, owner);
       if (!destination) return;
@@ -264,5 +240,5 @@ export function useChatNotifications(
     [owner, key, status, t],
   );
 
-  return { status, busy, toggle, receive, suggestion, dismissSuggestion };
+  return { status, busy, toggle, receive };
 }

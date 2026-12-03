@@ -43,13 +43,13 @@ export function ChatPage({ appearance }: { appearance: ReactNode }) {
     >
       {!isLoading ? (
         signedOut ? (
-          <Link href="/login" className="chat-primary">
+          <Link href="/login" className="ui-action-button ui-action-button--primary">
             {commonT('actions.login')}
           </Link>
         ) : (
           <button
             type="button"
-            className="chat-primary"
+            className="ui-action-button ui-action-button--primary"
             onClick={() => void refresh().catch(() => undefined)}
           >
             <RotateCw size={15} aria-hidden="true" />

@@ -67,13 +67,7 @@ export function ChatPlayerList({
   );
 }
 
-export function PeerPresence({
-  player,
-  showLabels = false,
-}: {
-  player: ChatPeer;
-  showLabels?: boolean;
-}) {
+export function PeerPresence({ player }: { player: ChatPeer }) {
   const t = useTranslations('chat');
   const webLabel =
     player.webConnections > 1
@@ -82,16 +76,16 @@ export function PeerPresence({
   return (
     <span className="chat-peer-presence">
       {player.game ? (
-        <span title={showLabels ? undefined : t('game')}>
+        <span title={t('game')}>
           <Gamepad2 size={13} aria-hidden="true" />
-          <span className={showLabels ? undefined : 'sr-only'}>{t('game')}</span>
+          <span className="sr-only">{t('game')}</span>
         </span>
       ) : null}
       {player.webConnections ? (
-        <span title={showLabels ? undefined : webLabel}>
+        <span title={webLabel}>
           <Globe size={12} aria-hidden="true" />
-          <span className={showLabels ? undefined : 'sr-only'}>{webLabel}</span>
-          {!showLabels && player.webConnections > 1 ? (
+          <span className="sr-only">{webLabel}</span>
+          {player.webConnections > 1 ? (
             <span aria-hidden="true">×{player.webConnections}</span>
           ) : null}
         </span>

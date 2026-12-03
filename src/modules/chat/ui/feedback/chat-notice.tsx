@@ -3,21 +3,21 @@ import type { ReactNode } from 'react';
 
 export function ChatNotice({
   icon: Icon,
-  tone = 'warning',
   message,
-  role,
   children,
 }: {
   icon: LucideIcon;
-  tone?: 'warning' | 'error';
   message: string;
-  role?: 'status' | 'alert';
   children?: ReactNode;
 }) {
   return (
-    <div className="chat-notice" data-tone={tone}>
-      <Icon size={16} aria-hidden="true" />
-      <p role={role}>{message}</p>
+    <div className="chat-notice">
+      <span className="chat-notice__icon" aria-hidden="true">
+        <Icon size={16} />
+      </span>
+      <p className="chat-notice__copy" role="status">
+        {message}
+      </p>
       {children}
     </div>
   );

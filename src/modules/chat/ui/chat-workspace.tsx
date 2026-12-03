@@ -47,7 +47,7 @@ import { useChatWorkspace } from '@/modules/chat/model/workspace/use-chat-worksp
 import { ChatGate } from '@/modules/chat/ui/chat-gate';
 import { ChatPanel } from '@/modules/chat/ui/chat-panel';
 import { ChatComposer } from '@/modules/chat/ui/composer/chat-composer';
-import { ChatWorkspaceStatus } from '@/modules/chat/ui/feedback/chat-workspace-status';
+import { ChatHistoryStatus } from '@/modules/chat/ui/feedback/chat-history-status';
 import type { ChatMessageJump } from '@/modules/chat/ui/messages/chat-message-list';
 import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
@@ -112,6 +112,7 @@ export function ChatWorkspace({
   const playerInput = useRef<HTMLInputElement>(null);
   const searchPanelId = useId();
   const playerPanelId = useId();
+  const historyIssueId = useId();
   const input = useRef<HTMLInputElement>(null);
   const openPanel = useCallback((mode: ChatPanelMode, trigger: HTMLElement | null) => {
     closeChatActionMenus();
@@ -179,7 +180,11 @@ export function ChatWorkspace({
   );
   const online = chat.connection.status === 'online';
   const presence = online ? chat.presence : null;
-  const presenceStatus: ChatPresenceStatus = presence ? 'ready' : online ? 'loading' : 'unavailable';
+  const presenceStatus: ChatPresenceStatus = presence
+    ? 'ready'
+    : online
+      ? 'loading'
+      : 'unavailable';
   const players = presence?.players ?? NO_PLAYERS;
   const participants = useMemo(
     () => (presence ? channelPlayers(presence, selected, owner) : NO_PLAYERS),
@@ -360,7 +365,11 @@ export function ChatWorkspace({
         }
       >
         {failed || (connection.status === 'reconnecting' && !limited) ? (
-          <button type="button" className="chat-primary" onClick={chat.retry}>
+          <button
+            type="button"
+            className="ui-action-button ui-action-button--primary"
+            onClick={chat.retry}
+          >
             <RotateCw size={15} aria-hidden="true" />
             {commonT('actions.retry')}
           </button>
@@ -415,12 +424,23 @@ export function ChatWorkspace({
       : t('participants');
   const allHistory = searchCriteria.scope === 'all';
   const channels = historyChannels(chat.staff);
+  const historyOverview = historySyncOverview(chat.serverHistory, channels, online);
+  const storageFailed = chat.storageFailed || workspaceStorageFailed;
+  const historyIssue = storageFailed
+    ? t('storageFailed')
+    : historyOverview === 'failed'
+      ? t('history.incomplete')
+      : null;
+  const connectionMessage =
+    chat.connection.error === 'rate_limited'
+      ? t('connection.rateLimited')
+      : chat.connection.status === 'error'
+        ? errorText(chat.connection.error)
+        : null;
   const searchArchiveRevision = allHistory
     ? Math.max(...channels.map((channel) => chat.serverHistory[channel]?.revision ?? 0))
     : conversationArchiveRevision;
-  const searchSync = allHistory
-    ? historySyncOverview(chat.serverHistory, channels, online)
-    : conversationSync;
+  const searchSync = allHistory ? historyOverview : conversationSync;
 
   return (
     <section
@@ -458,7 +478,7 @@ export function ChatWorkspace({
             ) : null}
           </button>
           <div className="chat-room-title">
-            <span className="chat-room-mark" aria-hidden="true">
+            <span className="app-dialog-icon chat-room-mark" aria-hidden="true">
               {selected.channel === 'private' ? (
                 <MinecraftAvatar uuid={selected.targetUuid} name={title} size={36} />
               ) : (
@@ -467,9 +487,9 @@ export function ChatWorkspace({
             </span>
             <div className="chat-room-copy">
               <h1 title={title}>{title}</h1>
-              {selected.channel === 'private' && peer ? (
+              {selected.channel === 'private' && presenceStatus === 'ready' ? (
                 <div className="chat-private-presence">
-                  <PeerPresence player={peer} showLabels />
+                  {peer ? <PeerPresence player={peer} /> : t('threads.offline')}
                 </div>
               ) : null}
             </div>
@@ -513,8 +533,9 @@ export function ChatWorkspace({
             </button>
             <button
               type="button"
-              className="chat-icon-button"
+              className="chat-icon-button chat-settings-trigger"
               aria-label={t('settings')}
+              aria-describedby={historyIssue ? historyIssueId : undefined}
               title={t('settings')}
               aria-haspopup="dialog"
               onClick={() => {
@@ -523,20 +544,15 @@ export function ChatWorkspace({
               }}
             >
               <Settings2 size={19} aria-hidden="true" />
+              {historyIssue ? (
+                <span className="chat-settings-indicator" aria-hidden="true" />
+              ) : null}
             </button>
           </div>
+          <span id={historyIssueId} className="sr-only" role="status">
+            {historyIssue}
+          </span>
         </header>
-
-        <ChatWorkspaceStatus
-          connection={chat.connection}
-          history={chat.serverHistory}
-          staff={chat.staff}
-          error={feedback.error}
-          errorText={errorText}
-          storageFailed={(chat.storageFailed || workspaceStorageFailed) && overlay !== 'settings'}
-          onRetryConnection={chat.retry}
-          onRetryHistory={chat.retryServerHistory}
-        />
 
         <ChatMessageList
           key={`messages:${viewKey}`}
@@ -581,9 +597,12 @@ export function ChatWorkspace({
           inputRef={input}
           available={available}
           hint={feedback.composeHint ? t(feedback.composeHint) : null}
+          error={feedback.error ? errorText(feedback.error) : null}
+          connection={chat.connection}
+          connectionMessage={connectionMessage}
           peers={mentionPlayers}
           history={inputHistory}
-          notifications={notifications}
+          onRetry={chat.retry}
           onChange={changeDraft}
           onSend={send}
         />
@@ -639,7 +658,14 @@ export function ChatWorkspace({
           data-chat-side-open={(panel === null && preferences.membersVisible) || undefined}
         >
           <div className="chat-participants-heading">
-            <h2>{playersLabel}</h2>
+            <h2 aria-label={playersLabel}>
+              {t(presenceStatus === 'ready' ? 'presence.online' : 'participants')}
+              {presenceStatus === 'ready' ? (
+                <span className="ui-setting-row__pill" aria-hidden="true">
+                  {participants.length}
+                </span>
+              ) : null}
+            </h2>
             <button
               type="button"
               className="chat-icon-button"
@@ -654,7 +680,9 @@ export function ChatWorkspace({
             players={participants}
             owner={owner}
             onChoose={choose}
-            emptyText={t(presenceStatus === 'ready' ? 'nobodyOnline' : `presence.${presenceStatus}`)}
+            emptyText={t(
+              presenceStatus === 'ready' ? 'nobodyOnline' : `presence.${presenceStatus}`,
+            )}
             loading={presenceStatus === 'loading'}
           />
         </aside>
@@ -680,11 +708,21 @@ export function ChatWorkspace({
             <ChatSettings
               chat={{
                 ...chat,
-                storageFailed: chat.storageFailed || workspaceStorageFailed,
+                storageFailed,
                 setPersistence: (enabled) => chat.setPersistence(enabled, workspace),
               }}
               notifications={notifications}
               appearance={appearance}
+              initialCategory={historyIssue ? 'history' : 'display'}
+              historySync={
+                <ChatHistoryStatus
+                  history={chat.serverHistory}
+                  online={online}
+                  staff={chat.staff}
+                  message={connectionMessage}
+                  onRetry={chat.retryServerHistory}
+                />
+              }
               preferences={preferences}
               onPreferenceChange={changePreferences}
             />

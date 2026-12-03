@@ -1,17 +1,6 @@
 'use client';
 
-import {
-  Archive,
-  Check,
-  ChevronDown,
-  CircleAlert,
-  Clock3,
-  Hash,
-  MessageCircle,
-  Pause,
-  RotateCw,
-  Shield,
-} from 'lucide-react';
+import { Archive, Check, ChevronDown, CircleAlert, Clock3, Pause, RotateCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useRef } from 'react';
 
@@ -21,94 +10,76 @@ import {
   historySyncOverview,
   historySyncStatus,
 } from '@/modules/chat/model/history/chat-history-sync';
+import { ProgressRing } from '@/shared/ui/feedback/loading-state';
 
-const channelIcons = { public: Hash, private: MessageCircle, staff: Shield };
-const statusIcons = {
-  checking: Clock3,
-  syncing: RotateCw,
-  current: Check,
-  failed: CircleAlert,
-  paused: Pause,
-};
+const statusIcons = { checking: Clock3, current: Check, failed: CircleAlert, paused: Pause };
 
 export function ChatHistoryStatus({
   history,
   online,
   staff,
+  message,
   onRetry,
 }: {
   history: ServerHistory;
   online: boolean;
   staff: boolean;
+  message: string | null;
   onRetry: () => void;
 }) {
   const t = useTranslations('chat');
   const summary = useRef<HTMLElement>(null);
   const channels = historyChannels(staff);
   const overview = historySyncOverview(history, channels, online);
-  const label = t(`history.overview.${overview}`);
-  const Icon = overview === 'current' ? Archive : statusIcons[overview];
+  const label = t(`history.state.${overview}`);
 
   return (
-    <>
-      <span role="status" className="sr-only">
-        {overview === 'failed' || overview === 'current' ? label : ''}
-      </span>
-      <details
-        className="chat-history-status"
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape' || !event.currentTarget.open) return;
-          event.stopPropagation();
-          event.currentTarget.open = false;
-          summary.current?.focus();
-        }}
-      >
-        <summary ref={summary} className="chat-history-status__trigger" data-state={overview}>
-          <Icon size={15} aria-hidden="true" />
-          <span>{label}</span>
-          <ChevronDown className="chat-history-status__chevron" size={14} aria-hidden="true" />
-        </summary>
-        <div className="chat-history-status__panel">
-          <ul className="chat-history-status__list" role="list">
-            {channels.map((channel) => {
-              const state = history[channel];
-              const status = historySyncStatus(state, online);
-              const ChannelIcon = channelIcons[channel];
-              const StatusIcon = statusIcons[status];
-              return (
-                <li key={channel}>
-                  <span className="chat-history-status__channel">
-                    <ChannelIcon size={16} aria-hidden="true" />
-                    {t(`channels.${channel}`)}
-                  </span>
-                  <span className="chat-history-status__state" data-state={status}>
-                    <StatusIcon size={14} aria-hidden="true" />
-                    {t(`history.state.${status}`)}
-                  </span>
+    <details className="chat-history-status">
+      <summary ref={summary}>
+        <Archive size={18} aria-hidden="true" />
+        <strong>{t('history.title')}</strong>
+        <span className="ui-setting-row__pill chat-history-status__state" data-state={overview}>
+          {label}
+        </span>
+        <ChevronDown className="chat-history-status__chevron" size={16} aria-hidden="true" />
+      </summary>
+      <div className="chat-history-status__details">
+        {message ? <p>{message}</p> : null}
+        <ul className="chat-history-status__list" role="list">
+          {channels.map((channel) => {
+            const state = history[channel];
+            const status = historySyncStatus(state, online);
+            const Icon = status === 'syncing' ? null : statusIcons[status];
+            return (
+              <li key={channel}>
+                <span className="chat-history-status__channel">
+                  <strong>{t(`channels.${channel}`)}</strong>
                   {online && state?.count ? (
                     <small>{t('history.processed', { count: state.count })}</small>
                   ) : null}
-                </li>
-              );
-            })}
-          </ul>
-          {overview === 'failed' ? (
-            <div className="chat-history-status__actions">
-              <button
-                className="chat-notice-action"
-                type="button"
-                onClick={() => {
-                  summary.current?.focus();
-                  onRetry();
-                }}
-              >
-                <RotateCw size={14} aria-hidden="true" />
-                {t('retryHistory')}
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </details>
-    </>
+                </span>
+                <span className="chat-history-status__state" data-state={status}>
+                  {Icon ? <Icon size={14} aria-hidden="true" /> : <ProgressRing size="sm" />}
+                  {t(`history.state.${status}`)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {overview === 'failed' ? (
+          <button
+            className="ui-action-button chat-notice-action"
+            type="button"
+            onClick={() => {
+              summary.current?.focus();
+              onRetry();
+            }}
+          >
+            <RotateCw size={14} aria-hidden="true" />
+            {t('retryHistory')}
+          </button>
+        ) : null}
+      </div>
+    </details>
   );
 }

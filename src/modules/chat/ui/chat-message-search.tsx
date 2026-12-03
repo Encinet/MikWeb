@@ -25,8 +25,8 @@ import {
   emptyChatSearch,
   matchesChatSearch,
 } from '@/modules/chat/model/chat-search';
-import { useChatHistorySearch } from '@/modules/chat/model/history/use-chat-history-search';
 import type { HistorySyncStatus } from '@/modules/chat/model/history/chat-history-sync';
+import { useChatHistorySearch } from '@/modules/chat/model/history/use-chat-history-search';
 import { ChatPanelSearch } from '@/modules/chat/ui/chat-panel';
 import { ChatNotice } from '@/modules/chat/ui/feedback/chat-notice';
 import { ChatAuthorAvatar } from '@/modules/chat/ui/messages/chat-author-avatar';
@@ -213,14 +213,17 @@ export function ChatMessageSearch({
   };
   const visible = results.slice(0, limit);
   const today = format.date.format(Date.now());
-  const coverage = !history?.persist || archive.failed
-    ? 'history.searchRecent'
-    : historyStatus !== 'current'
-      ? 'history.searchPartial'
-      : null;
+  const coverage =
+    !history?.persist || archive.failed
+      ? 'history.searchRecent'
+      : historyStatus !== 'current'
+        ? 'history.searchPartial'
+        : null;
   const emptyLabel = !searching
     ? 'searchHint'
-    : coverage ? 'history.searchEmptyPartial' : 'searchEmpty';
+    : coverage
+      ? 'history.searchEmptyPartial'
+      : 'searchEmpty';
 
   return (
     <>
@@ -354,8 +357,12 @@ export function ChatMessageSearch({
           </div>
         ) : null}
         {archive.failed ? (
-          <ChatNotice icon={HardDrive} role="status" message={t('history.searchFailed')}>
-            <button type="button" className="chat-notice-action" onClick={archive.retry}>
+          <ChatNotice icon={HardDrive} message={t('history.searchFailed')}>
+            <button
+              type="button"
+              className="ui-action-button chat-notice-action"
+              onClick={archive.retry}
+            >
               <RotateCw size={14} aria-hidden="true" />
               {t('history.retrySearch')}
             </button>

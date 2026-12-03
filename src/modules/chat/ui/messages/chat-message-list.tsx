@@ -4,6 +4,7 @@ import { HardDrive, Hash, MessageCircle, RotateCw, Server, Shield } from 'lucide
 import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import type { ChatMessage, ChatServerMessage } from '@/modules/chat/model/chat-protocol';
@@ -11,9 +12,9 @@ import { isPassiveMessage } from '@/modules/chat/model/chat-protocol';
 import type { ChatReadCursor, ChatUnread } from '@/modules/chat/model/chat-reading';
 import { messageCursor } from '@/modules/chat/model/chat-reading';
 import {
+  chatDayKey as dayKey,
   chatTimelineGroups,
   chatTimelineKey,
-  chatDayKey as dayKey,
 } from '@/modules/chat/model/chat-timeline';
 import type { HistorySyncStatus } from '@/modules/chat/model/history/chat-history-sync';
 import { ChatNotice } from '@/modules/chat/ui/feedback/chat-notice';
@@ -299,7 +300,9 @@ export const ChatMessageList = memo(function ChatMessageList({
     ? 'history.readingLocal'
     : syncingHistory
       ? 'history.timelineLoading'
-      : historyStatus === 'current' ? 'emptyHistory' : 'history.noAvailableMessages';
+      : historyStatus === 'current'
+        ? 'emptyHistory'
+        : 'history.noAvailableMessages';
   return (
     <div className="chat-stream">
       <div
@@ -340,8 +343,12 @@ export const ChatMessageList = memo(function ChatMessageList({
             </button>
           ) : null}
           {localFailed ? (
-            <ChatNotice icon={HardDrive} role="status" message={t('history.localFailed')}>
-              <button type="button" className="chat-notice-action" onClick={onRetryLocal}>
+            <ChatNotice icon={HardDrive} message={t('history.localFailed')}>
+              <button
+                type="button"
+                className="ui-action-button chat-notice-action"
+                onClick={onRetryLocal}
+              >
                 <RotateCw size={14} aria-hidden="true" />
                 {t('history.retryLocal')}
               </button>

@@ -571,7 +571,6 @@
   .chat-compose-area,
   .chat-scroll-actions,
   .chat-history-more,
-  .chat-notification-suggestion,
   .chat-mobile-menu {
     display: none !important;
   }
@@ -624,7 +623,7 @@
     text-align: left;
   }
 
-  .chat-gate__content > svg {
+  .chat-gate__content > .chat-gate__mark {
     display: none;
   }
 

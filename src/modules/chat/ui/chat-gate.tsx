@@ -26,7 +26,9 @@ export function ChatGate({ state, message, children }: ChatGateProps) {
         <span>{SITE_SHORT_NAME}</span>
       </Link>
       <div className="chat-gate__content">
-        {pending ? <ProgressRing size="lg" /> : <Icon size={28} aria-hidden="true" />}
+        <span className="app-dialog-icon chat-gate__mark" aria-hidden="true">
+          {pending ? <ProgressRing /> : <Icon size={28} />}
+        </span>
         <h1>{t('title')}</h1>
         {message ? <p role={state === 'error' ? 'alert' : 'status'}>{message}</p> : null}
         {children}

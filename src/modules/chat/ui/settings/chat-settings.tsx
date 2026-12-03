@@ -4,27 +4,34 @@ import { Activity, AlignJustify, Bell, HardDrive, Palette, Users } from 'lucide-
 import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
+
 import type { useChatNotifications } from '@/modules/chat/model/use-chat-notifications';
 import type { ChatPreferences } from '@/modules/chat/model/workspace/chat-workspace';
 import type { ChatHistoryControls } from '@/modules/chat/ui/settings/chat-history-settings';
 import { ChatHistorySettings } from '@/modules/chat/ui/settings/chat-history-settings';
 import { Switch } from '@/shared/ui/switch';
 
+type ChatSettingsCategory = 'display' | 'notifications' | 'history';
+
 export function ChatSettings({
   chat,
   notifications,
   appearance,
+  initialCategory = 'display',
+  historySync,
   preferences,
   onPreferenceChange,
 }: {
   chat: ChatHistoryControls;
   notifications: Pick<ReturnType<typeof useChatNotifications>, 'status' | 'busy' | 'toggle'>;
   appearance: ReactNode;
+  initialCategory?: ChatSettingsCategory;
+  historySync?: ReactNode;
   preferences: ChatPreferences;
   onPreferenceChange: (preferences: Partial<ChatPreferences>) => void;
 }) {
   const t = useTranslations('chat');
-  const [category, setCategory] = useState('display');
+  const [category, setCategory] = useState(initialCategory);
   const navigation = useRef<HTMLDivElement>(null);
   const id = useId();
   const categories = [
@@ -191,7 +198,11 @@ export function ChatSettings({
           aria-labelledby={`${id}-history-tab`}
           hidden={category !== 'history'}
         >
-          <ChatHistorySettings chat={chat} active={category === 'history'} />
+          <ChatHistorySettings
+            chat={chat}
+            active={category === 'history'}
+            historySync={category === 'history' ? historySync : null}
+          />
         </section>
       </div>
     </div>

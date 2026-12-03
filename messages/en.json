@@ -533,6 +533,7 @@
     "game": "In game",
     "webCount": "Web ×{count}",
     "presence": {
+      "online": "Online Players",
       "web": "On web",
       "loading": "Loading online players…",
       "unavailable": "Player list unavailable"
@@ -623,13 +624,8 @@
     "loadEarlier": "Earlier messages",
     "loadLater": "Load newer messages",
     "history": {
-      "overview": {
-        "checking": "Checking history",
-        "syncing": "Syncing history",
-        "current": "History synced",
-        "failed": "Sync incomplete",
-        "paused": "Sync paused"
-      },
+      "title": "History Sync",
+      "incomplete": "History sync incomplete",
       "state": {
         "checking": "Checking",
         "syncing": "Syncing",
@@ -637,7 +633,7 @@
         "failed": "Sync failed",
         "paused": "Paused"
       },
-      "processed": "{count, plural, one {# message processed this sync} other {# messages processed this sync}}",
+      "processed": "{count, plural, one {# message processed} other {# messages processed}}",
       "readingLocal": "Reading local history…",
       "timelineLoading": "Loading messages for this conversation…",
       "noAvailableMessages": "No messages available",
@@ -665,8 +661,6 @@
     "description": "Chat with players in Minecraft and on the web.",
     "notifications": {
       "label": "Private messages and mentions",
-      "enable": "Enable private message and mention notifications",
-      "dismiss": "Dismiss notification suggestion",
       "unsupported": "Notifications are unavailable in this browser",
       "denied": "Notifications are blocked by your browser",
       "error": "Could not enable notifications. Try again.",
@@ -682,11 +676,10 @@
       "saved": "Draft saved on this device"
     },
     "connection": {
-      "live": "Chat connected",
+      "live": "Connected",
       "limited": "Waiting to retry",
-      "recovering": "You can send messages once the connection is restored.",
       "rateLimited": "Too many connection attempts. Chat will retry automatically.",
-      "retry": "Reconnect now"
+      "retry": "Reconnect"
     },
     "messageActions": {
       "label": "Actions for a message from {name}",

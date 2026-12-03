@@ -79,7 +79,6 @@
   }
 
   .chat-icon-button,
-  .chat-primary,
   .chat-send {
     transition:
       color var(--chat-motion-fast) ease,
@@ -90,7 +89,6 @@
 
   /* Keep menu anchors still so viewport coordinates remain valid during opening. */
   .chat-icon-button:not(:disabled, .chat-menu-trigger):active,
-  .chat-primary:not(:disabled):active,
   .chat-send:not(:disabled):active {
     transform: scale(0.97);
   }
@@ -114,10 +112,8 @@
     transition: box-shadow var(--chat-motion-state) ease;
   }
 
-  .chat-connection-dot {
-    transition:
-      background-color var(--chat-motion-state) ease,
-      box-shadow var(--chat-motion-state) ease;
+  .chat-history-status__chevron {
+    transition: transform var(--chat-motion-state) ease;
   }
 
   .chat-participants-heading > button {
@@ -159,7 +155,6 @@
   }
 
   /* Opacity preserves menu bounds and message coordinates used by search jumps. */
-  .chat-status > .chat-notice,
   .chat-search-filters[open] > .chat-filter-fields {
     animation: chat-fade-in var(--chat-motion-state) ease-out;
   }
@@ -184,12 +179,10 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .chat-primary:not(:disabled):hover,
     .chat-send:not(:disabled):hover {
       box-shadow: 0 4px 12px color-mix(in srgb, var(--theme-accent) 24%, transparent);
     }
 
-    .chat-primary:not(:disabled):active,
     .chat-send:not(:disabled):active {
       box-shadow: none;
     }
