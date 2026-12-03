@@ -10,6 +10,7 @@ export function useChatReadTracker(
   root: RefObject<HTMLDivElement | null>,
   onRead: (cursor: ChatReadCursor) => void,
   paused: boolean,
+  { top, bottom }: { top: number; bottom: number },
 ) {
   const nodes = useRef(new Map<Element, ChatReadCursor>());
   const visible = useRef(new Set<Element>());
@@ -25,8 +26,8 @@ export function useChatReadTracker(
       const cursor = nodes.current.get(node);
       if (
         cursor &&
-        rect.bottom > bounds.top &&
-        rect.top < bounds.bottom &&
+        rect.bottom > bounds.top + top &&
+        rect.top < bounds.bottom - bottom &&
         (!latest || compareCursors(cursor, latest) > 0)
       )
         latest = cursor;
@@ -46,7 +47,7 @@ export function useChatReadTracker(
         }
         report();
       },
-      { root: element, threshold: 1 },
+      { root: element, rootMargin: `-${top}px 0px -${bottom}px`, threshold: 1 },
     );
     observer.current = current;
     for (const node of nodes.current.keys()) current.observe(node);
@@ -59,7 +60,7 @@ export function useChatReadTracker(
       window.removeEventListener('focus', report);
       document.removeEventListener('visibilitychange', report);
     };
-  }, [root]);
+  }, [root, top, bottom]);
 
   useEffect(() => {
     if (!paused) report();

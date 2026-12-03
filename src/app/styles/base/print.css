@@ -563,6 +563,8 @@
     container: none;
   }
 
+  .chat-conversation::before,
+  .chat-conversation::after,
   .chat-sidebar,
   .chat-participants,
   .chat-panel,

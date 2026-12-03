@@ -186,7 +186,9 @@ export const ChatMessageList = memo(function ChatMessageList({
     const bounds = root.getBoundingClientRect();
     const nodes = [...root.querySelectorAll<HTMLElement>('[data-chat-message]')].filter((node) => {
       const rect = node.getBoundingClientRect();
-      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+      return (
+        rect.bottom > bounds.top + scroll.insets.top && rect.top < bounds.bottom - scroll.insets.bottom
+      );
     });
     const node = direction === 'before' ? nodes[0] : nodes.at(-1);
     if (node?.dataset.chatMessage)
@@ -198,7 +200,12 @@ export const ChatMessageList = memo(function ChatMessageList({
   };
 
   const prepend = useRef<{ top: number; height: number; start: number } | null>(null);
-  const track = useChatReadTracker(scroll.log, (cursor) => onRead(conversation, cursor), paused);
+  const track = useChatReadTracker(
+    scroll.log,
+    (cursor) => onRead(conversation, cursor),
+    paused,
+    scroll.insets,
+  );
   const format = useMemo(
     () => ({
       time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }),
