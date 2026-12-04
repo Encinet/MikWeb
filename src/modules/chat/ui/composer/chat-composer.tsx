@@ -3,7 +3,7 @@
 import { Clock3, LockKeyhole, LockKeyholeOpen, RotateCw, Send } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
-import { useId } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { chatConnectionLabel } from '@/modules/chat/model/chat-feedback';
@@ -46,6 +46,20 @@ export function ChatComposer({
   const t = useTranslations('chat');
   const composeId = useId();
   const hintId = useId();
+  const privacyHintId = useId();
+  const privacyControl = useRef<HTMLSpanElement>(null);
+  const [privacyHintDismissed, setPrivacyHintDismissed] = useState(false);
+  const hasPrivacy = Boolean(privacy);
+  useEffect(() => {
+    if (!hasPrivacy) return;
+    const dismissHint = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && privacyControl.current?.matches(':hover, :has(:focus-visible)')) {
+        setPrivacyHintDismissed(true);
+      }
+    };
+    document.addEventListener('keydown', dismissHint);
+    return () => document.removeEventListener('keydown', dismissHint);
+  }, [hasPrivacy]);
   const length = [...draft].length;
   const overLimit = length > CHAT_MESSAGE_MAX_LENGTH;
   const connected = connection.status === 'online';
@@ -101,19 +115,29 @@ export function ChatComposer({
         ) : null}
         <div className="chat-compose-actions">
           {privacy ? (
-            <button
-              type="button"
-              className="chat-icon-button chat-compose-privacy"
-              data-state={privacyState}
-              aria-label={t('privateEncryption')}
-              aria-pressed={!gameReadable}
-              aria-describedby={describedBy}
-              title={description ?? t('privateEncrypted')}
-              disabled={!connected || !privacy.onToggle}
-              onClick={privacy.onToggle}
+            <span
+              ref={privacyControl}
+              className="chat-compose-privacy-control"
+              data-hint-dismissed={privacyHintDismissed || undefined}
+              onPointerEnter={() => setPrivacyHintDismissed(false)}
+              onFocus={() => setPrivacyHintDismissed(false)}
             >
-              <PrivacyIcon size={20} aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                className="chat-icon-button chat-compose-privacy"
+                data-state={privacyState}
+                aria-label={t('privateEncryption')}
+                aria-pressed={!gameReadable}
+                aria-describedby={privacyHintId}
+                disabled={!connected || !privacy.onToggle}
+                onClick={privacy.onToggle}
+              >
+                <PrivacyIcon size={20} aria-hidden="true" />
+              </button>
+              <span id={privacyHintId} role="tooltip" className="chat-compose-privacy-hint">
+                <span>{description ?? t('privateEncrypted')}</span>
+              </span>
+            </span>
           ) : null}
           <button
             className={connected ? 'chat-send' : 'chat-send chat-connection-action'}

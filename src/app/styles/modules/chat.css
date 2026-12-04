@@ -770,6 +770,58 @@ button.chat-icon-button:not(:disabled):active {
   gap: clamp(0.625rem, 2cqi, 0.875rem);
   flex: none;
 }
+.chat-compose-privacy-control {
+  position: relative;
+  display: inline-flex;
+}
+.chat-compose-privacy-control:has(> .chat-compose-privacy:disabled) {
+  cursor: not-allowed;
+}
+.chat-compose-privacy-control > .chat-compose-privacy:disabled {
+  pointer-events: none;
+}
+.chat-compose-privacy-hint {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: 100%;
+  inset-inline-end: 0;
+  inline-size: max-content;
+  max-inline-size: min(15rem, 62cqi);
+  padding-block-end: 0.5rem;
+  visibility: hidden;
+  color: var(--theme-text-primary);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  cursor: default;
+}
+.chat-compose-privacy-hint > span {
+  display: block;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--theme-border-glass);
+  border-radius: 0.65rem;
+  background: var(--theme-surface-modal);
+  box-shadow: 0 4px 16px var(--theme-shadow-modal-soft);
+}
+.chat-compose-privacy-hint::after {
+  position: absolute;
+  inset-inline-end: calc((44px - 0.45rem) / 2);
+  inset-block-end: 0.275rem;
+  inline-size: 0.45rem;
+  block-size: 0.45rem;
+  border-inline-end: 1px solid var(--theme-border-glass);
+  border-block-end: 1px solid var(--theme-border-glass);
+  background: var(--theme-surface-modal);
+  transform: rotate(45deg);
+  content: "";
+}
+.chat-compose-privacy-control:not([data-hint-dismissed]):has(> :focus-visible) .chat-compose-privacy-hint {
+  visibility: visible;
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-compose-privacy-control:not([data-hint-dismissed]):hover .chat-compose-privacy-hint {
+    visibility: visible;
+  }
+}
 .chat-icon-button.chat-compose-privacy {
   --chat-privacy-color: var(--theme-status-success);
   --chat-privacy-surface: color-mix(in srgb, var(--chat-privacy-color) 12%, var(--theme-surface-modal));
