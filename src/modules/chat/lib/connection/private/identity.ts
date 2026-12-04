@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import type { ChatPqc, ChatSigner } from '../../../wasm/chat-pqc';
 import { encode } from '../chat-keys';

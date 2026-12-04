@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import { isAnnouncementItemArray } from '@/modules/announcement/model/announcement-validation';
 import { isBanItemArray } from '@/modules/ban/model/ban-validation';

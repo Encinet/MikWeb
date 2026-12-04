@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import type { ChatServerEvent } from '@/modules/chat/model/chat-protocol';
 import { historyToken } from '@/modules/chat/model/chat-protocol';
 export type HistoryChannel = 'public' | 'staff';

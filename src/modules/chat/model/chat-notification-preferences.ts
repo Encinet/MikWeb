@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import type { ChatUserMessage } from '@/modules/chat/model/chat-protocol';
 
 export const CHAT_NOTIFICATION_PREFERENCES = 'mik-chat-notification-preferences';

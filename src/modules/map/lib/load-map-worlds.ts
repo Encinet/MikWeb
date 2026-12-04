@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import type { MapWorld } from '@/modules/map/model/map-world';
 import { mapWorldsSchema } from '@/modules/map/model/map-world';
 import { withRequestTimeout } from '@/shared/lib/request-timeout';

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import type { ChatGameSessions } from '../../../model/chat-destination';
 import { KEM_PUBLIC_BYTES, SIGNATURE_BYTES } from '../../../wasm/chat-pqc';

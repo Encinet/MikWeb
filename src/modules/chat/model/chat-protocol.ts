@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import { isRecord } from '@/shared/lib/is-record';
 

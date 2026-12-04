@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import { createDeferred } from '@/shared/lib/deferred';
 import { isRecord } from '@/shared/lib/is-record';

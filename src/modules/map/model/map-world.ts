@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import { MAP_ORIGIN } from '@/shared/config/service-config';
 
 const mapWorldSchema = z.object({

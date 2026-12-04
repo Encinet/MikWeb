@@ -2,7 +2,7 @@ import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 
 import type {
   WikiAccess,

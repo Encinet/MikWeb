@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { z } from 'zod';
+import { z } from '@/shared/lib/zod';
 import { mapWorldsSchema } from '@/modules/map/model/map-world';
 import { MAP_ORIGIN } from '@/shared/config/service-config';
 import { readLimitedResponse } from '@/shared/lib/read-limited-response';
