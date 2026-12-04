@@ -2,6 +2,7 @@
 
 import { HardDrive, RotateCw, Trash2 } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { HistoryCleanup } from '@/modules/chat/lib/history/chat-history';
@@ -39,9 +40,11 @@ type Confirmation =
 export function ChatHistorySettings({
   chat,
   active = true,
+  children,
 }: {
   chat: ChatHistoryControls;
   active?: boolean;
+  children?: ReactNode;
 }) {
   const t = useTranslations('chat');
   const common = useTranslations('common');
@@ -223,6 +226,7 @@ export function ChatHistorySettings({
           }}
         />
       </div>
+      {children}
       <div className="chat-data-management__content" aria-busy={statisticsState === 'loading'}>
         {statisticsState === 'failed' ? (
           <div className="chat-data-summary">

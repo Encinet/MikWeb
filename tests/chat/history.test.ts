@@ -31,7 +31,7 @@ beforeEach(async () => {
 
 test('parallel writes in different conversations preserve both drafts and preferences across reloads', async () => {
   const lease = await syncHistoryAccount(OWNER);
-  await saveChatWorkspace(lease, {type: 'preferences', value: {saveEncrypted: true}});
+  await saveChatWorkspace(lease, { type: 'preferences', value: { savePrivateDrafts: true } });
   await Promise.all([
     saveChatWorkspace(lease, { type: 'draft', key: 'public', text: 'Public', at: Date.now() }),
     saveChatWorkspace(lease, {
@@ -51,7 +51,7 @@ test('parallel writes in different conversations preserve both drafts and prefer
 test('saving preferences preserves every draft and conversation beyond the former count limit', async () => {
   await syncHistoryAccount(OWNER);
   const workspace = emptyChatWorkspace();
-  workspace.preferences.saveEncrypted = true;
+  workspace.preferences.savePrivateDrafts = true;
   const keys = Array.from(
     { length: 600 },
     (_, index) => `private:00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,

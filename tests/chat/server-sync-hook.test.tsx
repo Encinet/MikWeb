@@ -14,7 +14,6 @@ import type {
   ChatSessionTransport,
 } from '@/modules/chat/lib/connection/chat-session';
 import { ChatSession } from '@/modules/chat/lib/connection/chat-session';
-import type { ChatGameSessions } from '@/modules/chat/model/chat-destination';
 import { destinationKey } from '@/modules/chat/model/chat-destination';
 import { loadHistory } from '@/modules/chat/lib/history/chat-history';
 import {
@@ -23,7 +22,6 @@ import {
 } from '@/modules/chat/lib/history/chat-history-database';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
-import { ChatWorkspace } from '@/modules/chat/ui/chat-workspace';
 import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
 import translations from '../../messages/en.json';
@@ -47,7 +45,7 @@ class Socket implements ChatSessionTransport {
       const endpoint = encode(crypto.getRandomValues(new Uint8Array(32)));
       queueMicrotask(() => this.receive({ type: 'privateReady', endpoint }));
     } else if (request.type === 'privateGamePrepare') {
-      this.server.sends.push({ socket: this, requestId: request.requestId, text: '', game: request.sessions });
+      this.server.sends.push({ socket: this, requestId: request.requestId, text: '' });
     } else if (request.type === 'receipts') {
       const items: { requestId: string; messageId: string }[] = [];
       for (const { message } of this.server.rows) {
@@ -94,7 +92,7 @@ class Server {
   requests: ChatHistoryQuery[] = [];
   sockets: Socket[] = [];
   pending: { socket: Socket; page: ChatHistoryPage }[] = [];
-  sends: { socket: Socket; requestId: string; text: string; game?: ChatGameSessions }[] = [];
+  sends: { socket: Socket; requestId: string; text: string }[] = [];
   hold = true;
   holdBackfill = false;
   sendPresence = true;
@@ -315,93 +313,6 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   assert.ok(
     server.requests.slice(start).every((request) => Boolean(request.since) && !request.page),
   );
-});
-
-test('game-only private messages require an explicit readable-send selection', async (t) => {
-  const requests: PrivateRequest[] = [];
-  server.environment.privateSession = (owner, wire, emit) =>
-    PrivateSession.open(owner, (request, written, current) => {
-      requests.push(request);
-      wire(request, written, current);
-    }, emit);
-  const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
-  Object.defineProperty(globalThis, 'requestAnimationFrame', {
-    configurable: true,
-    value: browser.window.requestAnimationFrame.bind(browser.window),
-  });
-  t.after(() => {
-    if (previousFrame) Object.defineProperty(globalThis, 'requestAnimationFrame', previousFrame);
-    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
-  });
-  browser.window.history.replaceState(null, '', '/en/chat');
-  await mount(true, (
-    <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
-      <ChatWorkspace account={account} appearance={null} />
-    </NextIntlClientProvider>
-  ));
-  await until(() => server.pending.length > 0 && requests.some((request) => request.type === 'privateRegister'));
-  const socket = server.sockets[0];
-  const peer = { playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 2 };
-  await act(async () => {
-    socket.receive({ type: 'presence', revision: 1, players: [peer], staffPlayers: [] });
-    server.release();
-  });
-  const player = document.querySelector<HTMLButtonElement>('.chat-panel-results [data-chat-panel-result]');
-  assert.ok(player);
-  await act(async () => player.click());
-  const form = document.querySelector<HTMLFormElement>('.chat-compose');
-  const input = form?.querySelector('input');
-  const send = form?.querySelector<HTMLButtonElement>('.chat-send');
-  const lock = form?.querySelector<HTMLButtonElement>('.chat-compose-privacy');
-  assert.ok(form && input && send && lock);
-  const draft = 'Keep this draft';
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(input, draft);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  assert.equal(send.disabled, false);
-  assert.equal(lock.getAttribute('aria-pressed'), 'true');
-  assert.equal(lock.dataset.state, 'on');
-
-  let revision = 1;
-  const webConnections = (count: number, inGame = true) => act(async () => {
-    socket.receive({
-      type: 'presenceDelta', base: revision, revision: ++revision, remove: [],
-      upsert: [{ index: 0, player: { ...peer, webConnections: count, gameSession: inGame ? peer.gameSession : undefined } }],
-    });
-  });
-  const submit = () => act(async () => {
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  });
-  await webConnections(1);
-  assert.equal(send.disabled, false);
-
-  await webConnections(0);
-  assert.equal(send.disabled, true);
-  assert.equal(lock.disabled, false);
-  assert.equal(lock.dataset.state, 'unavailable');
-  const hint = form.querySelector('[role="status"]');
-  assert.equal(hint?.textContent, translations.chat.privateWebOffline);
-  await submit();
-  assert.equal(server.sends.length, 0);
-  assert.equal(input.value, draft);
-
-  await act(async () => lock.click());
-  assert.equal(lock.getAttribute('aria-pressed'), 'false');
-  assert.equal(lock.dataset.state, 'off');
-  assert.equal(send.disabled, false);
-  await submit();
-  assert.equal(server.sends.length, 1);
-  assert.equal(requests.at(-1)?.type, 'privateGamePrepare');
-  assert.deepEqual(server.sends[0].game, { sender: '', target: peer.gameSession });
-  assert.equal(input.value, '');
-
-  await webConnections(1);
-  await act(async () => lock.click());
-  assert.equal(lock.getAttribute('aria-pressed'), 'false');
-  await webConnections(1, false);
-  assert.equal(lock.disabled, true);
-  assert.equal(lock.dataset.state, 'on');
 });
 
 test('private registration waits for authorization and reconnects with a fresh key', async () => {

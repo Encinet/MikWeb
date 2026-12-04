@@ -939,7 +939,10 @@
       "notifications": "Notifications",
       "history": "Local History"
     },
-    "saveEncrypted": "Save future encrypted messages and private drafts as plain text on this device",
+    "saveEncrypted": "Save encrypted private messages",
+    "saveEncryptedDescription": "Save encrypted messages already on this page and any new ones as plain text in this browser.",
+    "savePrivateDrafts": "Save private drafts",
+    "savePrivateDraftsDescription": "Keep unsent private message text as plain text in this browser.",
     "privateEncryption": "Require end-to-end encryption",
     "privateWebOffline": "Encrypted chat is unavailable while this player is offline in web chat.",
     "privateEncryptedLabel": "End-to-end encrypted",

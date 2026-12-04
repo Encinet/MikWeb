@@ -7,11 +7,16 @@ import {
   updateChatWorkspace,
 } from '@/modules/chat/model/workspace/chat-workspace';
 import { appendWorkspaceMutation } from '@/modules/chat/model/workspace/chat-workspace-queue';
-import { message, order, PEER } from './fixtures';
+import { message, order, OWNER, PEER } from './fixtures';
 
 test('a prolonged failure queues the latest draft and preserves independent preferences and thread operations', () => {
   const destination = { channel: 'private', targetUuid: PEER, name: 'Alex' } as const;
-  const mutations: ChatWorkspaceMutation[] = [];
+  const encryptedHistory = [
+    message({ channel: 'private', targetUuid: OWNER, source: { kind: 'web' }, encrypted: true }),
+  ];
+  const mutations: ChatWorkspaceMutation[] = [
+    { type: 'preferences', value: { saveEncryptedMessages: true }, encryptedHistory },
+  ];
   for (let index = 0; index < 200; index++) {
     mutations.push(
       { type: 'draft', key: 'public', text: `Draft ${index}`, at: index },
@@ -37,4 +42,7 @@ test('a prolonged failure queues the latest draft and preserves independent pref
     pending.reduce(updateChatWorkspace, emptyChatWorkspace()),
     mutations.reduce(updateChatWorkspace, emptyChatWorkspace()),
   );
+  assert.equal(pending.find((mutation) => mutation.type === 'preferences')?.encryptedHistory, encryptedHistory);
+  const disabled = appendWorkspaceMutation(pending, { type: 'preferences', value: { saveEncryptedMessages: false } });
+  assert.equal(disabled.find((mutation) => mutation.type === 'preferences')?.encryptedHistory, undefined);
 });

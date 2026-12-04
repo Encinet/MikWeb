@@ -7,6 +7,7 @@ import {
   loadChatWorkspace,
   loadHistory,
   readHistorySummary,
+  readHistoryWindow,
   saveChatWorkspace,
   saveHistory,
   saveHistorySync,
@@ -25,7 +26,7 @@ import {
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { createBrowserEnvironment } from '../support/browser-environment';
 import { message, OTHER, OWNER, order, PEER, player } from './fixtures';
-import { storedData } from './history-database-fixtures';
+import { initialState, seed, storedData } from './history-database-fixtures';
 
 let browser: ReturnType<typeof createBrowserEnvironment>;
 beforeEach(() => {
@@ -164,7 +165,7 @@ test('storage snapshots partition compact UTF-8 message bytes by channel, player
 
 test('player cleanup removes both private directions and player activity while preserving other players, drafts, and channel scope', async () => {
   const lease = await syncHistoryAccount(OWNER);
-  await saveChatWorkspace(lease, {type: 'preferences', value: {saveEncrypted: true}});
+  await saveChatWorkspace(lease, { type: 'preferences', value: { savePrivateDrafts: true } });
   const cutoff = Date.now() - 60_000;
   const records = [
     message({ id: 'alex-public', createdAt: cutoff }),
@@ -273,17 +274,83 @@ test('clearing a player also removes their activity and restores the latest surv
 });
 
 
-test('encrypted messages and private drafts stay out of IndexedDB until this device opts in', async () => {
+test('opting in archives current encrypted messages in both directions and enables future writes', async () => {
   const lease = await syncHistoryAccount(OWNER);
-  const dm = message({id:'sealed', channel:'private', targetUuid:OWNER, source:{kind:'web'}, encrypted:true});
-  const draft = {type:'draft' as const, key:`private:${PEER}`,text:'local only',at:Date.now()};
+  const incoming = message({
+    id: 'encrypted-incoming',
+    channel: 'private',
+    targetUuid: OWNER,
+    source: { kind: 'web' },
+    encrypted: true,
+  });
+  const outgoing = {
+    ...incoming,
+    id: 'encrypted-outgoing',
+    sender: player(OWNER, 'Me'),
+    targetUuid: PEER,
+    order: order(2),
+  };
+  const unrelated = { ...outgoing, id: 'unrelated', sender: player(OTHER, 'Blair') };
+  const draft = {
+    type: 'draft' as const,
+    key: `private:${PEER}`,
+    text: 'Local only',
+    at: Date.now(),
+  };
+  assert.equal((await loadChatWorkspace(lease))?.preferences.saveEncryptedMessages, false);
   await saveChatWorkspace(lease, draft);
-  assert.equal(await saveHistory(lease, dm), false);
+  assert.equal(await saveHistory(lease, incoming), false);
+  assert.equal(await saveHistory(lease, outgoing), false);
   assert.deepEqual((await loadHistory(lease)).latest, []);
   assert.deepEqual((await loadChatWorkspace(lease))?.drafts, {});
-  await saveChatWorkspace(lease, {type:'preferences',value:{saveEncrypted:true}});
+
+  await saveChatWorkspace(lease, {
+    type: 'preferences',
+    value: { saveEncryptedMessages: true },
+    encryptedHistory: [incoming, outgoing, unrelated],
+  });
+  const reopened = await syncHistoryAccount(OWNER);
+  assert.deepEqual((await readHistoryWindow(reopened, draft.key)).messages, [incoming, outgoing]);
+  const snapshot = await loadHistory(reopened);
+  assert.deepEqual(snapshot.messages, [incoming, outgoing]);
+  assert.equal(snapshot.latest[0]?.id, outgoing.id);
+  const later = { ...incoming, id: 'encrypted-later', order: order(3) };
+  assert.equal(await saveHistory(reopened, later), true);
   await saveChatWorkspace(lease, draft);
-  assert.equal(await saveHistory(lease, dm), true);
-  assert.deepEqual((await loadHistory(lease)).messages, [dm]);
+  assert.deepEqual((await loadChatWorkspace(lease))?.drafts, {});
+
+  await saveChatWorkspace(lease, { type: 'preferences', value: { saveEncryptedMessages: false } });
+  assert.equal(await saveHistory(reopened, { ...later, id: 'encrypted-unsaved', order: order(4) }), false);
+  assert.deepEqual((await loadHistory(reopened)).messages, [incoming, outgoing, later]);
+  await saveChatWorkspace(lease, { type: 'preferences', value: { savePrivateDrafts: true } });
+  await saveChatWorkspace(lease, draft);
   assert.equal((await loadChatWorkspace(lease))?.drafts[draft.key]?.text, draft.text);
+  assert.equal((await loadChatWorkspace(lease))?.preferences.saveEncryptedMessages, false);
+});
+
+test('the old combined opt-in still saves both encrypted messages and private drafts', async () => {
+  const state = initialState();
+  await seed(5, [], {
+    ...state,
+    workspace: {
+      ...state.workspace,
+      preferences: {
+        density: 'comfortable',
+        showActivity: true,
+        membersVisible: false,
+        saveEncrypted: true,
+      },
+    },
+  });
+  const lease = await syncHistoryAccount(OWNER);
+  const workspace = await loadChatWorkspace(lease);
+  assert.equal(workspace?.preferences.saveEncryptedMessages, true);
+  assert.equal(workspace?.preferences.savePrivateDrafts, true);
+  const record = message({
+    channel: 'private',
+    targetUuid: OWNER,
+    source: { kind: 'web' },
+    encrypted: true,
+  });
+  assert.equal(await saveHistory(lease, record), true);
 });

@@ -939,7 +939,10 @@
       "notifications": "消息通知",
       "history": "本机记录"
     },
-    "saveEncrypted": "在本机以明文保存今后的加密私聊和私聊草稿",
+    "saveEncrypted": "保存加密私聊",
+    "saveEncryptedDescription": "此页面中已有和之后收发的加密私聊正文，将以明文保存在此浏览器。",
+    "savePrivateDrafts": "保存私聊草稿",
+    "savePrivateDraftsDescription": "将未发送的私聊正文以明文保存在此浏览器。",
     "privateEncryption": "要求端到端加密",
     "privateWebOffline": "对方未在网页聊天上线，暂时无法发送加密私聊。",
     "privateEncryptedLabel": "端到端加密",

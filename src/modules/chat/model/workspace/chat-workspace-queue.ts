@@ -17,15 +17,23 @@ export function appendWorkspaceMutation(
 ): ChatWorkspaceMutation[] {
   const key = mutationKey(mutation);
   const preferences: Partial<ChatPreferences> = {};
+  let encryptedHistory = mutation.type === 'preferences' ? mutation.encryptedHistory : undefined;
   const retained = pending.filter((previous) => {
     if (mutationKey(previous) !== key) return true;
-    if (previous.type === 'preferences') Object.assign(preferences, previous.value);
+    if (previous.type === 'preferences') {
+      Object.assign(preferences, previous.value);
+      encryptedHistory ??= previous.encryptedHistory;
+    }
     return false;
   });
+  if (mutation.type !== 'preferences') return [...retained, mutation];
+  const value = { ...preferences, ...mutation.value };
   return [
     ...retained,
-    mutation.type === 'preferences'
-      ? { type: 'preferences', value: { ...preferences, ...mutation.value } }
-      : mutation,
+    {
+      type: 'preferences',
+      value,
+      ...(value.saveEncryptedMessages && encryptedHistory?.length ? { encryptedHistory } : {}),
+    },
   ];
 }

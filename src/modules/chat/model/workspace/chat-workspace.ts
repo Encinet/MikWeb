@@ -27,12 +27,20 @@ const threadSchema = z.object({
   closed: z.boolean(),
   closedThrough: cursorSchema.nullable(),
 });
-const preferencesSchema = z.object({
-  density: z.enum(['comfortable', 'compact']).catch('comfortable'),
-  showActivity: z.boolean().catch(true),
-  membersVisible: z.boolean().catch(false),
-  saveEncrypted: z.boolean().optional(),
-});
+const preferencesSchema = z
+  .object({
+    density: z.enum(['comfortable', 'compact']).catch('comfortable'),
+    showActivity: z.boolean().catch(true),
+    membersVisible: z.boolean().catch(false),
+    saveEncrypted: z.boolean().optional(), // Previously controlled both messages and drafts.
+    saveEncryptedMessages: z.boolean().optional(),
+    savePrivateDrafts: z.boolean().optional(),
+  })
+  .transform(({ saveEncrypted, saveEncryptedMessages, savePrivateDrafts, ...preferences }) => ({
+    ...preferences,
+    saveEncryptedMessages: savesEncryptedMessages({ saveEncryptedMessages, saveEncrypted }),
+    savePrivateDrafts: savePrivateDrafts ?? (saveEncrypted === true),
+  }));
 const workspaceSchema = z.object({
   drafts: z.record(conversationKey, draftSchema),
   threads: z.record(z.string().regex(privateKey), threadSchema),
@@ -56,7 +64,17 @@ export type ChatWorkspaceMutation =
       through: ChatReadCursor | null;
       at: number;
     }
-  | { type: 'preferences'; value: Partial<ChatPreferences> };
+  | {
+      type: 'preferences';
+      value: Partial<ChatPreferences>;
+      encryptedHistory?: readonly ChatMessage[];
+    };
+
+export function savesEncryptedMessages(
+  preferences?: { saveEncryptedMessages?: boolean; saveEncrypted?: boolean },
+): boolean {
+  return (preferences?.saveEncryptedMessages ?? preferences?.saveEncrypted) === true;
+}
 
 export function emptyChatWorkspace(preferences?: ChatPreferences): ChatWorkspaceState {
   return {
@@ -66,6 +84,8 @@ export function emptyChatWorkspace(preferences?: ChatPreferences): ChatWorkspace
       density: 'comfortable',
       showActivity: true,
       membersVisible: false,
+      saveEncryptedMessages: false,
+      savePrivateDrafts: false,
     },
   };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, AlignJustify, Bell, HardDrive, Palette, Users } from 'lucide-react';
+import { Activity, AlignJustify, Bell, FileText, HardDrive, LockKeyhole, Palette, Users } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
@@ -165,15 +165,40 @@ export function ChatSettings({
           aria-labelledby={`${id}-history-tab`}
           hidden={category !== 'history'}
         >
-          <ChatHistorySettings chat={chat} active={category === 'history'} />
-          <div className="ui-setting-row">
-            <div className="ui-setting-row__label">
-              <span><HardDrive size={18} aria-hidden="true" /></span>
-              <strong>{t('saveEncrypted')}</strong>
+          <ChatHistorySettings chat={chat} active={category === 'history'}>
+            <div className="ui-setting-row">
+              <div className="ui-setting-row__label">
+                <span><LockKeyhole size={18} aria-hidden="true" /></span>
+                <div>
+                  <strong>{t('saveEncrypted')}</strong>
+                  <small id={`${id}-encrypted-storage`}>{t('saveEncryptedDescription')}</small>
+                </div>
+              </div>
+              <Switch
+                label={t('saveEncrypted')}
+                describedBy={`${id}-encrypted-storage`}
+                checked={chat.persist && preferences.saveEncryptedMessages}
+                disabled={!chat.persist || !chat.historyLease}
+                onChange={(saveEncryptedMessages) => onPreferenceChange({ saveEncryptedMessages })}
+              />
             </div>
-            <Switch label={t('saveEncrypted')} checked={preferences.saveEncrypted === true} disabled={!chat.persist}
-              onChange={(saveEncrypted) => onPreferenceChange({saveEncrypted})} />
-          </div>
+            <div className="ui-setting-row">
+              <div className="ui-setting-row__label">
+                <span><FileText size={18} aria-hidden="true" /></span>
+                <div>
+                  <strong>{t('savePrivateDrafts')}</strong>
+                  <small id={`${id}-draft-storage`}>{t('savePrivateDraftsDescription')}</small>
+                </div>
+              </div>
+              <Switch
+                label={t('savePrivateDrafts')}
+                describedBy={`${id}-draft-storage`}
+                checked={chat.persist && preferences.savePrivateDrafts}
+                disabled={!chat.persist || !chat.historyLease}
+                onChange={(savePrivateDrafts) => onPreferenceChange({ savePrivateDrafts })}
+              />
+            </div>
+          </ChatHistorySettings>
         </section>
       </div>
     </div>

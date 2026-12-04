@@ -294,8 +294,15 @@ export function ChatWorkspace({
   );
   const unreadCount = [...chat.unread.values()].reduce((total, unread) => total + unread.count, 0);
   const changePreferences = useCallback(
-    (value: Partial<ChatPreferences>) => mutate({ type: 'preferences', value }),
-    [mutate],
+    (value: Partial<ChatPreferences>) => {
+      const encryptedHistory = value.saveEncryptedMessages
+        ? [...chat.latestMessages, ...chat.messages].filter(
+            (message) => message.kind === 'user' && message.channel === 'private' && message.encrypted,
+          )
+        : undefined;
+      mutate({ type: 'preferences', value, encryptedHistory });
+    },
+    [chat.latestMessages, chat.messages, mutate],
   );
   const closeThread = (thread: ChatThread) => {
     const through = thread.latest ? messageCursor(thread.latest) : null;
@@ -341,7 +348,6 @@ export function ChatWorkspace({
         : undefined;
     if (available && chat.send(selected, draft, retryId, gameDelivery)) {
       restoredSend.current = null;
-      setGameReadableFor(null);
       historyWindow.latest();
       setJump({ conversation: key, messageId: null, sequence: ++jumpSequence.current });
       changeDraft('');

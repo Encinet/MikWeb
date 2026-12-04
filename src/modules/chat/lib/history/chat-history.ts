@@ -32,6 +32,7 @@ import type {
 import {
   emptyChatWorkspace,
   readChatWorkspace,
+  savesEncryptedMessages,
   updateChatWorkspace,
 } from '@/modules/chat/model/workspace/chat-workspace';
 
@@ -237,7 +238,7 @@ export async function resetHistory(owner: string, persist?: false): Promise<Hist
 
 function storedWorkspace(value: unknown, staff: boolean): ChatWorkspaceState {
   const workspace = readChatWorkspace(value, staff);
-  if (!workspace.preferences.saveEncrypted) {
+  if (!workspace.preferences.savePrivateDrafts) {
     for (const key of Object.keys(workspace.drafts)) {
       if (key.startsWith('private:')) delete workspace.drafts[key];
     }
@@ -573,7 +574,7 @@ export async function loadHistory(lease: HistoryLease): Promise<ChatHistorySnaps
 }
 
 function canArchive(state: StoredState, message: ChatMessage) {
-  return message.kind !== 'user' || !message.encrypted || state.workspace?.preferences?.saveEncrypted === true;
+  return message.kind !== 'user' || !message.encrypted || savesEncryptedMessages(state.workspace?.preferences);
 }
 
 export async function saveHistory(lease: HistoryLease, message: ChatMessage): Promise<boolean> {
@@ -756,14 +757,14 @@ export async function loadChatWorkspace(lease: HistoryLease): Promise<ChatWorksp
   });
 }
 
-/** Mutate one field in a transaction so drafts in other tabs/conversations cannot overwrite it. */
+/** Commit workspace changes and any newly enabled history in the same transaction. */
 export async function saveChatWorkspace(
   lease: HistoryLease,
   mutation: ChatWorkspaceMutation,
 ): Promise<void> {
   const db = await openDatabase();
-  await transaction<void>(db, 'readwrite', (state, _messages, done) => {
-    done(undefined);
+  const archived = await transaction<boolean>(db, 'readwrite', (state, messages, done) => {
+    done(false);
     const request = state.get('current');
     request.onsuccess = () => {
       const active = readState(request.result);
@@ -780,10 +781,37 @@ export async function saveChatWorkspace(
       );
       workspace = storedWorkspace(workspace, active.staff);
       if (!active.persist) workspace = emptyChatWorkspace(workspace.preferences);
-      writeState(state, { ...active, workspace });
+      const next = { ...active, workspace };
+      if (
+        mutation.type === 'preferences' &&
+        mutation.value.saveEncryptedMessages &&
+        mutation.encryptedHistory?.length &&
+        active.persist &&
+        active.epoch === lease.epoch
+      ) {
+        const owner = active.owner;
+        const records = mutation.encryptedHistory.filter(
+          (message) =>
+            message.kind === 'user' &&
+            message.encrypted &&
+            message.channel === 'private' &&
+            historyAllowsMessage(active, message) &&
+            mayReadMessage(message, owner, active.staff),
+        );
+        next.latest = trackLatest(next, records);
+        next.readPositions = new Map(active.readPositions);
+        for (const message of records) {
+          messages.put(storedMessage(owner, message));
+          const key = messageConversation(message, owner);
+          if (!next.readPositions.has(key)) next.readPositions.set(key, null);
+        }
+        done(records.length > 0);
+      }
+      writeState(state, next);
     };
   });
   announceWorkspaceChange();
+  if (archived) announceHistoryChange();
 }
 
 const WORKSPACE_CHANGE_EVENT = 'mik-chat-workspace-change';
