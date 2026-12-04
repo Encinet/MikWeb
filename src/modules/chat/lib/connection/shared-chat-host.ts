@@ -3,11 +3,10 @@ import type { ChatConnection } from '../../model/chat-connection';
 import type { ChatMessage } from '../../model/chat-protocol';
 import { saveHistory } from '../history/chat-history';
 import type { ChatHistoryPage, ChatHistoryQuery, ChatSession, ChatSessionEvent, ChatSessionObserver } from './chat-session';
-import type { IdentityAction, IdentityView } from './private/identity';
 import { postUpdate, type PageCommand, type WorkerUpdate } from './chat-port';
 
 type HostSession = Pick<ChatSession,
-  'access' | 'accessDeadline' | 'accessFor' | 'readHistories' | 'privateIdentity' | 'send' | 'retry' | 'recover' | 'stop'
+  'access' | 'accessDeadline' | 'accessFor' | 'readHistories' | 'send' | 'retry' | 'recover' | 'stop'
 >;
 type CreateSession = (owner: string, scope: string, observer: ChatSessionObserver) => HostSession;
 type PendingRead = {
@@ -122,7 +121,6 @@ export class SharedChatHost {
         } });
         break;
       }
-      case 'identity': this.identity(port, cmd.id, cmd.action); break;
       case 'read': this.read(port, cmd.id, cmd.queries); break;
       case 'persist':
         void this.persist(cmd.epoch, cmd.messageId).then(
@@ -131,27 +129,6 @@ export class SharedChatHost {
         );
         break;
     }
-  }
-
-  private identity(port: MessagePort, id: number, action: IdentityAction) {
-    const pending = this.ports.get(port)!;
-    const session = this.session!;
-    if (!session.access || pending.has(id) || pending.size >= 8) {
-      postUpdate(port, { type: 'identity', id, error: 'private_identity_unavailable' });
-      return;
-    }
-    const controller = new AbortController();
-    pending.set(id, () => {
-      pending.delete(id);
-      controller.abort();
-    });
-    const settle = (view?: IdentityView, error?: string) => {
-      if (pending.delete(id)) postUpdate(port, { type: 'identity', id, view, error });
-    };
-    void session.privateIdentity(action, controller.signal).then(
-      view => settle(view),
-      error => settle(undefined, error instanceof Error ? error.message : 'private_identity_unavailable'),
-    );
   }
 
   private persist(epoch: string, messageId: string): Promise<boolean | 'evicted'> {

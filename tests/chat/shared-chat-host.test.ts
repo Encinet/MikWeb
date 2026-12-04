@@ -18,10 +18,7 @@ import { message, OWNER, PEER } from './fixtures';
 
 const scope = 'a'.repeat(64);
 
-function fixture(
-  send: ChatSession['send'] = () => ({ ok: false }),
-  privateIdentity: ChatSession['privateIdentity'] = async () => ({ type: 'updated' }),
-) {
+function fixture(send: ChatSession['send'] = () => ({ ok: false })) {
   const sessions: {
     owner: string;
     scope: string;
@@ -47,7 +44,6 @@ function fixture(
         session.stopped = true;
       },
       send,
-      privateIdentity,
       readHistories: (queries, signal) =>
         queries.map(
           () =>
@@ -131,37 +127,6 @@ test('private send diagnostics go only to the tab that issued the request', asyn
       { type: 'privateSendStep', requestId: id, step: { stage: 'wrapKeys', at: 123 } },
     ]);
     assert.ok(!second.updates.some(x => x.type === 'privateSendStep'));
-  } finally {
-    first.close();
-    second.close();
-  }
-});
-
-test('a canceled identity request is retired only for the originating tab', async () => {
-  const pending: { signal?: AbortSignal; resolve(): void }[] = [];
-  const { host } = fixture(undefined, (_action, signal) => new Promise((resolve, reject) => {
-    pending.push({ signal, resolve: () => resolve({ type: 'contact', other: 'fingerprint' }) });
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-  }));
-  const first = tab(host), second = tab(host);
-  try {
-    const attach: PageCommand = { type: 'attach', owner: OWNER, scope };
-    const contact: PageCommand = { type: 'identity', id: 1, action: { type: 'contact', owner: PEER } };
-    await first.command(attach);
-    await second.command(attach);
-    await first.command(contact);
-    await second.command(contact);
-    await first.command({ type: 'cancel', id: 1 });
-    assert.ok(pending[0].signal?.aborted);
-    assert.ok(!pending[1].signal?.aborted);
-    const result = second.next();
-    pending[1].resolve();
-    assert.equal((await result).type, 'identity');
-    await first.drain();
-    assert.deepEqual(first.updates.filter(x => x.type === 'identity'), []);
-    assert.deepEqual(second.updates.filter(x => x.type === 'identity'), [
-      { type: 'identity', id: 1, view: { type: 'contact', other: 'fingerprint' }, error: undefined },
-    ]);
   } finally {
     first.close();
     second.close();

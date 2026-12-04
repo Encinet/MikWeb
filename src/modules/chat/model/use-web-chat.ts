@@ -5,7 +5,6 @@ import { isStaffRole } from '@/modules/auth/model/auth-access';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import type { ChatHistoryQuery, ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
-import type { IdentityAction } from '@/modules/chat/lib/connection/private/identity';
 import type { PageChatSession } from '@/modules/chat/lib/connection/chat-port';
 import type { HistoryCleanup, HistoryLease } from '@/modules/chat/lib/history/chat-history';
 import {
@@ -123,7 +122,6 @@ export function useWebChat() {
   const accountStaff = isStaffRole(account?.role);
   const [connection, setConnection] = useState<ChatConnection>({ status: 'idle' });
   const [hasConnected, setHasConnected] = useState(false);
-  const [identityScope, setIdentityScope] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [presence, setPresence] = useState<ChatPresence | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -157,7 +155,6 @@ export function useWebChat() {
   const historyScope = useMemo(() => ({ owner, verified }), [owner, verified]);
   const historyAccess = useRef<'loading' | 'ready'>('loading');
   const session = useRef<PageChatSession | null>(null);
-  const sessionScope = useRef<string | undefined>(undefined);
   const lease = useRef<HistoryLease | null>(null);
   const reading = useRef<ChatReadPositions>(new Map());
   const historyOwner = useRef<string | null>(null);
@@ -206,12 +203,6 @@ export function useWebChat() {
   const retry = useCallback(() => {
     if (historyAccess.current === 'ready') session.current?.retry();
   }, []);
-  const privateIdentity = useCallback((action: IdentityAction, signal?: AbortSignal) => {
-    const active = session.current;
-    if (!active || !chatScope || sessionScope.current !== chatScope)
-      return Promise.reject(new Error('private_identity_unavailable'));
-    return active.privateIdentity(action, signal);
-  }, [chatScope]);
   const historyError = useCallback((_error: unknown, current: () => boolean) => {
     if (current()) setStorageFailed(true);
   }, []);
@@ -539,7 +530,6 @@ export function useWebChat() {
     updateReading(() => new Map());
     setHistoryEpoch('');
     setHasConnected(false);
-    setIdentityScope(undefined);
     setPending([]);
     setError(null);
     historyAccess.current = 'loading';
@@ -549,10 +539,7 @@ export function useWebChat() {
     if (!owner || !verified || !chatScope) return;
     historyOwner.current = owner;
     const activeSession = createPageChat(owner, chatScope, {
-      onConnection: (state) => {
-        setConnection(state);
-        if (state.status !== 'online') setIdentityScope(undefined);
-      },
+      onConnection: setConnection,
       onDisconnect: releaseConnection,
       onRefreshAccount: refreshAccount,
       onPrivateSendStep: (requestId, step) => setPending(existing =>
@@ -570,7 +557,6 @@ export function useWebChat() {
       onEvent: (event, current) => {
         switch (event.type) {
           case 'authorized':
-            setIdentityScope(chatScope);
             applyPermissions(event.staff, current);
             setHasConnected(true);
             setError(null);
@@ -687,7 +673,6 @@ export function useWebChat() {
       },
     });
     session.current = activeSession;
-    sessionScope.current = chatScope;
     setConnection({ status: 'connecting' });
     let current = true;
     const load = async (initialize: boolean) => {
@@ -797,7 +782,6 @@ export function useWebChat() {
       activeSession.stop();
       if (session.current === activeSession) {
         session.current = null;
-        sessionScope.current = undefined;
       }
     };
   }, [
@@ -1011,8 +995,6 @@ export function useWebChat() {
   return {
     connection,
     hasConnected,
-    privateIdentity,
-    identityReady: !!chatScope && identityScope === chatScope && connection.status === 'online',
     error,
     presence,
     messages,

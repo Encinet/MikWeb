@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import { HistoryStreams } from './history-stream-fixture';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, test } from 'node:test';
-import { act, useState } from 'react';
-import type { AuthAccount } from '@/modules/auth/model/auth-types';
+import { act } from 'react';
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
 import { PrivateSession } from '@/modules/chat/lib/connection/chat-private-session';
 import type { PrivateRequest } from '@/modules/chat/lib/connection/private/format';
-import { loadChatPqc } from '@/modules/chat/wasm/chat-pqc';
+import { encode } from '@/modules/chat/lib/connection/chat-keys';
 import type {
   ChatHistoryPage,
   ChatHistoryQuery,
@@ -38,11 +37,16 @@ class Socket implements ChatSessionTransport {
   readyState: ChatSessionTransport['readyState'] = 'open';
   bufferedAmount = 0;
   channelBinding = 'test-key';
+  registeredPublicKey?: string;
   constructor(readonly server: Server) {}
   send(request: Parameters<ChatSessionTransport['send']>[0], written?: () => void) {
     if (written) queueMicrotask(written);
     if (request.type === 'send') this.server.sends.push({socket:this,requestId:request.requestId,text:request.text});
-    else if (request.type === 'privateGamePrepare') {
+    else if (request.type === 'privateRegister') {
+      this.registeredPublicKey = request.publicKey;
+      const endpoint = encode(crypto.getRandomValues(new Uint8Array(32)));
+      queueMicrotask(() => this.receive({ type: 'privateReady', endpoint }));
+    } else if (request.type === 'privateGamePrepare') {
       this.server.sends.push({ socket: this, requestId: request.requestId, text: '', game: request.sessions });
     } else if (request.type === 'receipts') {
       const items: { requestId: string; messageId: string }[] = [];
@@ -313,34 +317,11 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   );
 });
 
-const fixtureManifests = new Map<string, object>();
-
-async function testPrivate(owner: string, wire: ConstructorParameters<typeof PrivateSession>[1],
-  emit: (event: unknown) => void) {
-  const pqc = await loadChatPqc();
-  const session = new PrivateSession(owner, (request, written, current) => {
-    if (request.type === 'privateIdentityRead') {
-      queueMicrotask(() => session.receive({
-        type: 'privateIdentityRead',
-        requestId: request.requestId,
-        entries: request.owners.map((player) => ({ owner: player, manifest: fixtureManifests.get(player) ?? null })),
-      }));
-    } else if (request.type === 'privateIdentityPublish') {
-      fixtureManifests.set(owner, request.manifest);
-      queueMicrotask(() => session.receive({ type: 'privateIdentityPublished', requestId: request.requestId }));
-    } else {
-      wire(request, written, current);
-    }
-  }, emit, pqc);
-  return session;
-}
-
 test('game-only private messages require an explicit readable-send selection', async (t) => {
   const requests: PrivateRequest[] = [];
   server.environment.privateSession = (owner, wire, emit) =>
-    testPrivate(owner, (request, written, current) => {
-      if (request.type !== 'privateIdentityRead' && request.type !== 'privateIdentityPublish')
-        requests.push(request);
+    PrivateSession.open(owner, (request, written, current) => {
+      requests.push(request);
       wire(request, written, current);
     }, emit);
   const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
@@ -423,92 +404,26 @@ test('game-only private messages require an explicit readable-send selection', a
   assert.equal(lock.dataset.state, 'on');
 });
 
-test('identity recovery waits for a newly authorized login after reauthentication', async (t) => {
-  const newAccount = { ...account, chatScope: 'b'.repeat(64) };
-  const authorizing = Promise.withResolvers<void>();
-  const recoveries: { socket: Socket; version: number }[] = [];
-  let version = 1;
-  server.hold = false;
+test('private registration waits for authorization and reconnects with a fresh key', async () => {
+  const authorized = Promise.withResolvers<void>();
+  let waitingForAuthorization = false;
   server.environment.authorize = async () => {
-    if (server.sockets.length > 1) await authorizing.promise;
+    waitingForAuthorization = true;
+    await authorized.promise;
     return { ok: true };
   };
-  server.environment.privateSession = async (...args) => {
-    const socket = server.sockets.at(-1)!;
-    return {
-      ...await testPrivateChannel(...args),
-      async identity(action) {
-        if (action.type === 'recoverRoot') {
-          recoveries.push({ socket, version: action.version });
-          if (socket === server.sockets[0]) throw new Error('reauthentication_required');
-          version++;
-          return { type: 'updated' };
-        }
-        return {
-          type: 'devices',
-          record: { root: 'owner fingerprint ' + version, version },
-          device: { key: 'device key', fingerprint: 'device fingerprint' },
-          devices: [],
-          approved: true,
-          manage: true,
-        };
-      },
-    };
-  };
-  const challenge = '/api/auth/challenges/' + 'a'.repeat(24);
-  let allowCompletion: () => void = () => {};
-  let completing = false;
-  t.mock.method(globalThis, 'fetch', async (path: string) => {
-    if (path === '/api/auth/challenges')
-      return Response.json({ challengeId: 'a'.repeat(24), displayCode: '123456',
-        expiresAt: new Date(Date.now() + 60_000).toISOString() });
-    if (path === challenge) return Response.json({ status: 'confirmed' });
-    assert.equal(path, challenge + '/complete');
-    await new Promise<void>((resolve) => { completing = true; allowCompletion = resolve; });
-    return Response.json({ authenticated: true, account: newAccount });
-  });
-  function SignedInWorkspace() {
-    const [active, setActive] = useState<AuthAccount>(account);
-    return (
-      <AuthStateContext value={{
-        account: active,
-        authenticated: true,
-        verified: true,
-        isLoading: false,
-        refresh: async () => active,
-        acceptAuthentication: setActive,
-        logout: async () => {},
-      }}>
-        <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
-          <ChatWorkspace account={active} appearance={null} />
-        </NextIntlClientProvider>
-      </AuthStateContext>
-    );
-  }
-  const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
-  await act(async () => browser.root.render(<SignedInWorkspace />));
-  await until(() => !!document.querySelector('.chat-settings-trigger'));
-  await act(async () => document.querySelector<HTMLButtonElement>('.chat-settings-trigger')!.click());
-  await until(() => !!button(translations.chat.settingsSections.private));
-  await act(async () => button(translations.chat.settingsSections.private)!.click());
-  await until(() => !!button(translations.chat.privateIdentity.recover));
-  await act(async () => button(translations.chat.privateIdentity.recover)!.click());
-  await act(async () => button(translations.chat.privateIdentity.recoverConfirm)!.click());
-  const method = () => document.querySelector<HTMLButtonElement>('.auth-flow-method');
-  await until(() => !!method());
-  await act(async () => method()!.click());
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  await until(() => completing);
-  await act(async () => {
-    server.sockets[0].receive({ type: 'closed', reason: 'session_revoked' });
-    server.sockets[0].close();
-    allowCompletion();
-  });
-  await until(() => server.sockets.length === 2);
-  assert.deepEqual(recoveries, [{ socket: server.sockets[0], version: 1 }]);
-  await act(async () => authorizing.resolve());
-  await until(() => recoveries.length === 2);
-  assert.deepEqual(recoveries[1], { socket: server.sockets[1], version: 1 });
+  server.environment.privateSession = PrivateSession.open;
+  server.hold = false;
+  await mount();
+  await until(() => waitingForAuthorization);
+  const first = server.sockets[0];
+  assert.equal(first.registeredPublicKey, undefined);
+
+  await act(async () => authorized.resolve());
+  await until(() => complete() && !!first.registeredPublicKey);
+  await act(async () => first.close());
+  await until(() => server.sockets.length === 2 && !!server.sockets[1].registeredPublicKey);
+  assert.notEqual(server.sockets[1].registeredPublicKey, first.registeredPublicKey);
 });
 
 test('new sends preserve older failed messages and their recoverable text', async () => {
@@ -798,7 +713,7 @@ test('channel-scoped gaps during a history read trigger one more catchup and lea
 
 
 test('an unconfirmed private send stays local across reconnect without a history lookup', async () => {
-  server.environment.privateSession = testPrivate;
+  server.environment.privateSession = PrivateSession.open;
   server.hold = false;
   await mount();
   await until(complete);
@@ -851,16 +766,13 @@ async function mountPrivateFeedback() {
     );
   }
   const requests: PrivateRequest[] = [];
-  server.environment.privateSession = (owner, wire, emit) => testPrivate(owner, (request, written, guard) => {
-    if (request.type !== 'privateIdentityRead' && request.type !== 'privateIdentityPublish')
-      requests.push(request);
+  server.environment.privateSession = (owner, wire, emit) => PrivateSession.open(owner, (request, written, guard) => {
+    requests.push(request);
     wire(request, written, guard);
   }, emit);
   server.hold = false;
   await mount(true, <NextIntlClientProvider locale="en" messages={translations}><Feedback /></NextIntlClientProvider>);
   await until(() => complete() && requests.some(request => request.type === 'privateRegister'));
-  const registration = requests.find(request => request.type === 'privateRegister')!;
-  await act(async () => server.sockets[0].receive({ type: 'privateReady', endpoint: registration.endpoint }));
   return requests;
 }
 

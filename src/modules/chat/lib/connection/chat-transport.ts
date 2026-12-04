@@ -24,13 +24,12 @@ const HISTORY = 2;
 const HISTORY_DONE = 4;
 const HISTORY_ABORT = 5;
 const MAX_RECORDS = 16_384;
-const MAX_PRIVATE_REQUEST_BYTES = 32 * 1024 - 32;
-const MAX_IDENTITY_REQUEST_BYTES = 40 * 1024;
-const MAX_PENDING_BYTES = MAX_IDENTITY_REQUEST_BYTES + 32;
+const MAX_PRIVATE_RECORD_BYTES = 32 * 1024;
+const MAX_PRIVATE_REQUEST_BYTES = MAX_PRIVATE_RECORD_BYTES - 32;
+const MAX_PENDING_BYTES = MAX_PRIVATE_RECORD_BYTES + MAX_CHAT_REQUEST_BYTES + 32;
 
 export type ChatLiveRequest =
   | import('./private/format').PrivateRequest
-  | import('./private/identity').IdentityRequest
   | {
       type: 'send';
       requestId: string;
@@ -278,12 +277,8 @@ export class ChatTransport {
 
   private encode(request: ChatLiveRequest | ChatHistoryRequest) {
     const bytes = encoder.encode(JSON.stringify(request));
-    const largePrivateRequest =
-      request.type === 'privateSignal' ||
-      request.type === 'privateSend';
-    const limit = request.type === 'privateIdentityPublish'
-      ? MAX_IDENTITY_REQUEST_BYTES
-      : largePrivateRequest ? MAX_PRIVATE_REQUEST_BYTES : MAX_CHAT_REQUEST_BYTES;
+    const largePrivateRequest = request.type === 'privateSignal' || request.type === 'privateSend';
+    const limit = largePrivateRequest ? MAX_PRIVATE_REQUEST_BYTES : MAX_CHAT_REQUEST_BYTES;
     if (!this.authorized || this.readyState !== 'open' || bytes.length > limit) {
       bytes.fill(0);
       throw new Error('chat_not_writable');

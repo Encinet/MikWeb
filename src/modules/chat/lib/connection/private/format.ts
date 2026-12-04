@@ -18,13 +18,13 @@ export const base64 = (size: number) =>
     .regex(/^[A-Za-z0-9_-]+$/);
 export const endpointId = base64(32);
 export const proof = base64(SIGNATURE_BYTES);
-export const fingerprint = base64(48);
+const sha384 = base64(48);
 const name = z
   .string()
   .min(1)
   .max(64)
   .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/u);
-export const publicKey = base64(CHAT_SIGNING_KEY_BYTES);
+const publicKey = base64(CHAT_SIGNING_KEY_BYTES);
 const generation = z.int().positive();
 const sequence = z
   .int()
@@ -34,7 +34,7 @@ export const endpoint = z.strictObject({
   playerUuid: uuid,
   playerName: name,
   endpoint: endpointId,
-  device: fingerprint,
+  publicKey,
 });
 export type PeerEndpoint = z.infer<typeof endpoint>;
 const keyShare = { generation, nonce: base64(32), key: base64(KEM_PUBLIC_BYTES), signature: proof };
@@ -43,14 +43,14 @@ export const signal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('hello'), ...keyShare }),
   z.strictObject({ kind: z.literal('reply'), ...keyShare }),
   z.strictObject({ kind: z.literal('kem'), generation, ciphertext: base64(KEM_PUBLIC_BYTES) }),
-  z.strictObject({ kind: z.literal('confirm'), generation, mac: fingerprint }),
+  z.strictObject({ kind: z.literal('confirm'), generation, mac: sha384 }),
   z.strictObject({
     kind: z.literal('receipt'),
     requestId: uuid,
-    session: fingerprint,
+    session: sha384,
     sequence,
-    digest: fingerprint,
-    mac: fingerprint,
+    digest: sha384,
+    mac: sha384,
   }),
 ]);
 export type Signal = z.infer<typeof signal>;
@@ -74,10 +74,10 @@ export const directoryChanged = z.strictObject({
 const wrapHeader = z.strictObject({
   playerUuid: uuid,
   endpoint: endpointId,
-  session: fingerprint,
+  session: sha384,
   sequence,
 });
-const manifestEntry = wrapHeader.extend({ digest: fingerprint });
+const manifestEntry = wrapHeader.extend({ digest: sha384 });
 export type ManifestEntry = z.infer<typeof manifestEntry>;
 export const messageEvent = z.strictObject({
   type: z.literal('privateMessage'),
@@ -110,8 +110,7 @@ export interface PrivatePacket {
 }
 export type PrivateRequest =
   | PrivatePacket
-  | { type: 'privateRegister'; endpoint: string; device: string }
-  | { type: 'privateUnregister'; endpoint: string }
+  | { type: 'privateRegister'; publicKey: string }
   | { type: 'privateSignal'; targetUuid: string; endpoint: string; signal: Signal }
   | { type: 'privateEndpoints'; requestId: string; targetUuid: string }
   | {
@@ -150,7 +149,7 @@ export function integer(value: number) {
   return bytes;
 }
 export function fields(label: string, ...values: Uint8Array[]) {
-  const input = [utf8.encode('MIK private v2 ' + label), ...values];
+  const input = [utf8.encode('MIK private v3 ' + label), ...values];
   const output = new Uint8Array(input.reduce((size, item) => size + item.length + 4, 0));
   const view = new DataView(output.buffer);
   let offset = 0;
@@ -168,7 +167,6 @@ export function compareBytes(a: Uint8Array, b: Uint8Array) {
 export function compareEndpoint(a: PeerEndpoint, b: PeerEndpoint) {
   return (
     (a.playerUuid < b.playerUuid ? -1 : a.playerUuid > b.playerUuid ? 1 : 0) ||
-    compareBytes(decode(a.device), decode(b.device)) ||
     compareBytes(decode(a.endpoint), decode(b.endpoint))
   );
 }

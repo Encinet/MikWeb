@@ -1,12 +1,11 @@
 import { z } from '@/shared/lib/zod';
 
-import { createDeferred } from '@/shared/lib/deferred';
 import { isRecord } from '@/shared/lib/is-record';
 
 import type { PrivateSendStep } from '../../model/chat-delivery';
 import type { ChatGameDelivery } from '../../model/chat-destination';
 import type { ChatMessage } from '../../model/chat-protocol';
-import { type ChatPqc, loadChatPqc } from '../../wasm/chat-pqc';
+import { type ChatPqc, type ChatSigner, loadChatPqc } from '../../wasm/chat-pqc';
 import { encode } from './chat-keys';
 import {
   base64,
@@ -26,21 +25,10 @@ import {
   uuid,
   verifyMac,
 } from './private/format';
-import {
-  type IdentityAction,
-  type IdentityQuery,
-  type IdentityRequest,
-  type LocalDevice,
-  PrivateIdentities,
-  privateIdentityEvent,
-} from './private/identity';
 import { readMessage, receiptContext, type ReceiptKey, sealMessage } from './private/message';
 import { PrivatePair } from './private/pair';
 
-type Wire = (record: PrivateRequest | IdentityRequest, written?: () => void, stillCurrent?: () => boolean) => void;
-type PendingIdentity = ReturnType<typeof createDeferred<unknown>> & {
-  response: 'privateIdentityRead' | 'privateIdentityPublished';
-};
+type Wire = (record: PrivateRequest, written?: () => void, stillCurrent?: () => boolean) => void;
 type Pending = {
   target: string;
   name: string;
@@ -80,33 +68,24 @@ function reason(error: unknown, fallback: string) {
 
 export class PrivateSession {
   private readonly lifetime = new AbortController();
-  private readonly identities: PrivateIdentities;
-  private readonly identityRequests = new Map<string, PendingIdentity>();
   private readonly pending = new Map<string, Pending>();
   private readonly proof = new Map<string, PendingProof>();
   private readonly directories = new Map<string, Directory>();
   private readonly pairs = new Map<string, PrivatePair>();
-  private readonly checking = new Set<string>();
   private readonly peerFailures = new Map<string, string>();
   private readonly seen = new Set<string>();
-  private readonly updates = new BroadcastChannel(privateIdentityEvent);
-  private localKey?: LocalDevice;
+  private localKey?: ChatSigner;
   private local?: PeerEndpoint;
-  private ready = false;
-  private preparing?: Promise<void>;
-  private refreshLocal = false;
   private localFailure?: string;
   private scheduled = false;
   private incoming = 0;
 
   constructor(
-    owner: string,
+    private readonly owner: string,
     private readonly wire: Wire,
     private readonly emit: (event: unknown) => void,
     private readonly pqc: ChatPqc,
-  ) {
-    this.identities = new PrivateIdentities(owner, pqc, (query, signal) => this.requestIdentity(query, signal));
-  }
+  ) {}
 
   static async open(owner: string, wire: Wire, emit: (event: unknown) => void) {
     const pqc = await loadChatPqc();
@@ -114,44 +93,7 @@ export class PrivateSession {
   }
 
   connected() {
-    this.updates.onmessage = ({ data }) => {
-      if (!uuid.safeParse(data).success) return;
-      this.invalidateIdentity(data as string);
-    };
     this.prepareLocal();
-  }
-
-  async identity(action: IdentityAction, cancel?: AbortSignal) {
-    const signal = cancel ? AbortSignal.any([cancel, this.lifetime.signal]) : this.lifetime.signal;
-    signal.throwIfAborted();
-    if (action.type === 'devices') {
-      if (!this.preparing) this.prepareLocal(true);
-      await this.preparing;
-    }
-    return this.identities.manage(action, signal);
-  }
-
-  private async requestIdentity(query: IdentityQuery, cancel?: AbortSignal) {
-    const signals = [this.lifetime.signal, AbortSignal.timeout(8000)];
-    if (cancel) signals.push(cancel);
-    const signal = AbortSignal.any(signals);
-    if (signal.aborted) throw new Error('private_identity_unavailable');
-    if (this.identityRequests.size >= 16) throw new Error('chat_busy');
-    const id = crypto.randomUUID();
-    const request: PendingIdentity = {
-      ...createDeferred<unknown>(),
-      response: query.type === 'privateIdentityRead' ? 'privateIdentityRead' : 'privateIdentityPublished',
-    };
-    const abort = () => request.reject(new Error('private_identity_unavailable'));
-    this.identityRequests.set(id, request);
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      this.wire({ ...query, requestId: id });
-      return await request.promise;
-    } finally {
-      signal.removeEventListener('abort', abort);
-      this.identityRequests.delete(id);
-    }
   }
 
   send(
@@ -210,7 +152,7 @@ export class PrivateSession {
     }
     const code = item.game
       ? 'private_not_submitted'
-      : !this.ready
+      : !this.local
         ? 'private_local_timeout'
         : 'private_peer_timeout';
     this.fail(id, code, 'prepareTimeout');
@@ -225,119 +167,20 @@ export class PrivateSession {
     if (!this.lifetime.signal.aborted) this.emit({ type: 'error', requestId: id, error: code });
   }
 
-  private prepareLocal(refresh = false) {
-    if (this.lifetime.signal.aborted || (this.local && !refresh)) return;
-    if (this.preparing) {
-      this.refreshLocal ||= refresh;
-      return;
-    }
+  private prepareLocal() {
+    if (this.lifetime.signal.aborted || this.localKey) return;
     this.localFailure = undefined;
-    this.preparing = this.identities
-      .connect(this.lifetime.signal)
-      .then((device) => {
-        if (this.lifetime.signal.aborted) {
-          device.signer.close();
-          return;
-        }
-        if (this.local) {
-          device.signer.close();
-          return;
-        }
-        this.localKey = device;
-        this.local = {
-          playerUuid: this.identities.owner,
-          playerName: this.identities.owner,
-          endpoint: encode(random(32)),
-          device: device.fingerprint,
-        };
-        this.wire({
-          type: 'privateRegister',
-          endpoint: this.local.endpoint,
-          device: device.fingerprint,
-        });
-      })
-      .catch((error) => {
-        if (this.lifetime.signal.aborted) return;
-        this.localFailure = reason(error, 'private_identity_unavailable');
-        if (this.localFailure !== 'private_identity_unavailable' || !this.ready)
-          this.clearLocal(true);
-      })
-      .finally(() => {
-        this.preparing = undefined;
-        if (this.refreshLocal) {
-          this.refreshLocal = false;
-          this.prepareLocal(true);
-        }
-        this.pump();
-      });
-  }
-
-  private clearLocal(unregister: boolean) {
-    this.ready = false;
-    for (const pair of this.pairs.values()) pair.close();
-    this.peerFailures.clear();
-    this.pairs.clear();
-    if (unregister && this.local) {
-      try {
-        this.wire({ type: 'privateUnregister', endpoint: this.local.endpoint });
-      } catch {
-        /* A disconnected transport also retires the endpoint. */
-      }
+    const seed = random(32);
+    try {
+      this.localKey = this.pqc.openSigner(seed);
+      this.wire({ type: 'privateRegister', publicKey: encode(this.localKey.publicKey) });
+    } catch (error) {
+      this.localKey?.close();
+      this.localKey = undefined;
+      this.localFailure = reason(error, 'private_local_preparing');
+    } finally {
+      seed.fill(0);
     }
-    this.local = undefined;
-    this.localKey?.signer.close();
-    this.localKey = undefined;
-    this.directories.clear();
-    for (const id of this.proof.keys()) this.clearProof(id);
-  }
-
-  private invalidateIdentity(owner: string) {
-    for (const [id, pair] of this.pairs) {
-      if (owner === this.local?.playerUuid || pair.remote.playerUuid === owner) {
-        pair.invalidate();
-        this.peerFailures.delete(id);
-      }
-    }
-    this.prepareLocal(owner === this.identities.owner);
-    this.pump();
-  }
-
-  private identityHint(owner: string) {
-    if (owner === this.identities.owner) {
-      this.prepareLocal(true);
-      return;
-    }
-    if (
-      this.checking.has(owner) ||
-      ![...this.pairs.values()].some((pair) => pair.remote.playerUuid === owner)
-    )
-      return;
-    this.checking.add(owner);
-    const signal = this.lifetime.signal;
-    void this.identities
-      .read([owner], signal)
-      .then(async (records) => {
-        const record = records.get(owner);
-        const rootChanged = record && (await this.identities.pin(record)) === 'changed';
-        if (signal.aborted) return;
-        for (const [id, pair] of this.pairs) {
-          if (pair.remote.playerUuid !== owner) continue;
-          if (rootChanged || !record?.devices.has(pair.remote.device)) {
-            pair.invalidate();
-            this.peerFailures.set(
-              id,
-              rootChanged ? 'private_peer_identity_changed' : 'private_peer_device_unapproved',
-            );
-            for (const [request, proof] of this.proof) {
-              proof.receipts.delete(id);
-              if (!proof.receipts.size) this.clearProof(request);
-            }
-          }
-        }
-        this.pump();
-      })
-      .catch(() => undefined)
-      .finally(() => this.checking.delete(owner));
   }
 
   private removePair(id: string) {
@@ -352,12 +195,12 @@ export class PrivateSession {
 
   private pair(remote: PeerEndpoint) {
     const local = this.local;
-    const signer = this.localKey?.signer;
-    if (!this.ready || !local || !signer || remote.endpoint === local.endpoint) return;
+    const signer = this.localKey;
+    if (!local || !signer || remote.endpoint === local.endpoint) return;
     const existing = this.pairs.get(remote.endpoint);
     if (existing) {
       if (
-        existing.remote.device !== remote.device ||
+        existing.remote.publicKey !== remote.publicKey ||
         existing.remote.playerUuid !== remote.playerUuid
       )
         return;
@@ -368,27 +211,7 @@ export class PrivateSession {
       pqc: this.pqc,
       local,
       remote,
-      authorize: async (abort) => {
-        const records = await this.identities.read([local.playerUuid, remote.playerUuid], abort);
-        const own = records.get(local.playerUuid);
-        const other = records.get(remote.playerUuid);
-        if (!own?.devices.has(local.device)) throw new Error('private_device_unapproved');
-        if (!other) throw new Error('private_peer_preparing');
-        if ((await this.identities.pin(own)) === 'changed')
-          throw new Error('private_identity_changed');
-        if ((await this.identities.pin(other)) === 'changed')
-          throw new Error('private_peer_identity_changed');
-        const remoteKey = other.devices.get(remote.device);
-        if (!remoteKey) throw new Error('private_peer_device_unapproved');
-        return {
-          signer,
-          localRoot: own.root,
-          localManifest: own.digest,
-          remoteRoot: other.root,
-          remoteManifest: other.digest,
-          remoteKey,
-        };
-      },
+      signer,
       send: (message) => this.signal(remote, message),
       changed: (error) => {
         if (error) this.peerFailures.set(remote.endpoint, error);
@@ -451,7 +274,7 @@ export class PrivateSession {
       );
       return;
     }
-    if (!this.ready || !this.local || !this.localKey) {
+    if (!this.local || !this.localKey) {
       if (this.localFailure) this.fail(id, this.localFailure, 'waitingLocal');
       else item.report?.({ stage: 'waitingLocal' });
       return;
@@ -459,7 +282,7 @@ export class PrivateSession {
     const endpoints = this.lookup(item);
     if (!endpoints) return;
     const source = endpoints.find((endpoint) => endpoint.endpoint === this.local?.endpoint);
-    if (!source) {
+    if (!source || source.playerUuid !== this.owner || source.publicKey !== this.local.publicKey) {
       this.fail(id, 'private_local_preparing');
       return;
     }
@@ -483,7 +306,7 @@ export class PrivateSession {
     item.phase = 'sealing';
     item.local = source;
     item.targetName = target.playerName;
-    const signer = this.localKey.signer;
+    const signer = this.localKey;
     void sealMessage(
       signer,
       source,
@@ -500,7 +323,6 @@ export class PrivateSession {
         if (!this.active(id, item)) return;
         item.report?.({ stage: 'encrypted' });
         const valid = () =>
-          this.ready &&
           this.local?.endpoint === source.endpoint &&
           packet.wraps.every((wrap) => {
             const peer = this.pairs.get(wrap.endpoint);
@@ -588,20 +410,17 @@ export class PrivateSession {
   receive(event: unknown): boolean {
     if (!isRecord(event)) return false;
     switch (event.type) {
-      case 'privateIdentityRead':
-      case 'privateIdentityPublished': {
-        const request = this.identityRequests.get(uuid.parse(event.requestId));
-        if (request?.response === event.type) request.resolve(event);
-        else request?.reject(new Error('private_identity_invalid'));
-        return true;
-      }
       case 'privateReady':
-        if (this.local && event.endpoint === this.local.endpoint) {
-          this.ready = true;
+        if (!this.local && this.localKey) {
+          this.local = {
+            playerUuid: this.owner,
+            playerName: this.owner,
+            endpoint: endpointId.parse(event.endpoint),
+            publicKey: encode(this.localKey.publicKey),
+          };
           this.pump();
         }
         return true;
-      case 'privateUnregistered':
       case 'privateSignalQueued':
         return true;
       case 'privateSignalRejected': {
@@ -609,18 +428,10 @@ export class PrivateSession {
         this.pairs.get(rejection.endpoint)?.failed(rejection.signal, rejection.error);
         return true;
       }
-      case 'privateIdentityChanged':
-        this.identityHint(uuid.parse(event.playerUuid));
-        return true;
       case 'privateEndpointsChanged': {
         const changed = directoryChanged.parse(event);
-        if (changed.removed && changed.removed === this.local?.endpoint) {
-          this.clearLocal(false);
-          this.prepareLocal(true);
-        } else if (changed.removed) {
-          this.removePair(changed.removed);
-        }
-        if (changed.playerUuid === this.identities.owner) this.directories.clear();
+        if (changed.removed) this.removePair(changed.removed);
+        if (changed.playerUuid === this.owner) this.directories.clear();
         else this.directories.delete(changed.playerUuid);
         this.pump();
         return true;
@@ -651,7 +462,7 @@ export class PrivateSession {
         if (
           pair &&
           local &&
-          pair.remote.device === packet.sender.device &&
+          pair.remote.publicKey === packet.sender.publicKey &&
           pair.remote.playerUuid === packet.sender.playerUuid
         ) {
           const id = packet.sender.playerUuid + ':' + packet.requestId;
@@ -710,7 +521,7 @@ export class PrivateSession {
         const item = this.pending.get(event.requestId);
         if (!item?.local || item.game || item.phase !== 'submitted') return false;
         const accepted = serverAccept.parse(event);
-        if (accepted.messageId !== 'private:' + this.identities.owner + ':' + accepted.requestId)
+        if (accepted.messageId !== 'private:' + this.owner + ':' + accepted.requestId)
           return true;
         const message: ChatMessage = {
           id: accepted.messageId,
@@ -738,19 +549,10 @@ export class PrivateSession {
       }
       case 'error': {
         if (typeof event.requestId !== 'string' || typeof event.error !== 'string') return false;
-        const identity = this.identityRequests.get(event.requestId);
-        if (identity) {
-          identity.reject(new Error(event.error));
-          return true;
-        }
-        if (
-          event.requestId === '' &&
-          ['invalid_endpoint', 'private_device_unapproved', 'private_identity_unavailable'].includes(event.error) &&
-          !this.ready &&
-          this.local
-        ) {
-          this.localFailure = event.error === 'invalid_endpoint' ? 'private_local_preparing' : event.error;
-          this.clearLocal(false);
+        if (event.requestId === '' && event.error === 'invalid_endpoint' && !this.local && this.localKey) {
+          this.localFailure = 'private_local_preparing';
+          this.localKey.close();
+          this.localKey = undefined;
           this.pump();
           return true;
         }
@@ -777,8 +579,14 @@ export class PrivateSession {
 
   close() {
     this.lifetime.abort();
-    this.updates.close();
-    this.clearLocal(false);
+    this.local = undefined;
+    this.localKey?.close();
+    this.localKey = undefined;
+    for (const pair of this.pairs.values()) pair.close();
+    this.pairs.clear();
+    this.peerFailures.clear();
+    this.directories.clear();
+    for (const id of this.proof.keys()) this.clearProof(id);
     for (const id of this.pending.keys()) this.forget(id);
     this.seen.clear();
   }

@@ -14,7 +14,6 @@ import {
   type Signal,
   verifyMac,
 } from '@/modules/chat/lib/connection/private/format';
-import { deviceFingerprint } from '@/modules/chat/lib/connection/private/identity';
 import {
   readMessage,
   receiptContext,
@@ -31,20 +30,14 @@ async function waitFor(condition: () => boolean) {
   assert.ok(condition());
 }
 
-async function endpoints() {
+async function endpoints(alicePublicKey?: string) {
   const pqc = await loadChatPqc();
   const signers = [pqc.openSigner(random(32)), pqc.openSigner(random(32))];
-  const [alice, bob] = await Promise.all(
-    [OWNER, PEER].map(async (playerUuid, index): Promise<PeerEndpoint> => ({
-      playerUuid,
-      playerName: index ? 'Bob' : 'Alice',
-      endpoint: encode(random(32)),
-      device: await deviceFingerprint(signers[index].publicKey),
-    })),
-  );
-  const records = Array.from({ length: 2 }, () => ({
-    root: encode(random(48)),
-    manifest: encode(random(48)),
+  const [alice, bob] = [OWNER, PEER].map((playerUuid, index): PeerEndpoint => ({
+    playerUuid,
+    playerName: index ? 'Bob' : 'Alice',
+    endpoint: encode(random(32)),
+    publicKey: encode(signers[index].publicKey),
   }));
   const errors: string[] = [];
   const writes: Signal[][] = [[], []];
@@ -56,16 +49,10 @@ async function endpoints() {
       new PrivatePair({
         pqc,
         local,
-        remote: [alice, bob][other],
+        remote:
+          index === 1 && alicePublicKey ? { ...alice, publicKey: alicePublicKey } : [alice, bob][other],
         now: () => at,
-        authorize: async () => ({
-          signer: signers[index],
-          remoteKey: signers[other].publicKey,
-          localRoot: records[index].root,
-          localManifest: records[index].manifest,
-          remoteRoot: records[other].root,
-          remoteManifest: records[other].manifest,
-        }),
+        signer: signers[index],
         send(signal) {
           assert.notEqual(signal.kind, 'receipt');
           writes[index].push(signal);
@@ -180,6 +167,16 @@ test('online pair supports simultaneous handshake, authenticated delivery and fu
     () => a.ready && b.ready && writes[0].filter((s) => s.kind === 'hello').length === 3,
   );
   assert.deepEqual(fixture.errors, []);
+});
+
+test('the handshake requires the signing key registered for each endpoint', async (t) => {
+  const fixture = await endpoints(encode(random(2592)));
+  t.after(fixture.close);
+  const [alice, bob] = fixture.pairs;
+  alice.ensure();
+  await waitFor(() => fixture.errors.includes('private_peer_authentication_failed'));
+  assert.equal(alice.ready, false);
+  assert.equal(bob.ready, false);
 });
 
 test('resuming a suspended decrypt cannot accept an expired epoch', async (t) => {

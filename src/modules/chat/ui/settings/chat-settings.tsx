@@ -1,12 +1,9 @@
 'use client';
 
-import { Activity, AlignJustify, Bell, HardDrive, Palette, ShieldCheck, Users } from 'lucide-react';
+import { Activity, AlignJustify, Bell, HardDrive, Palette, Users } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
-
-import type { IdentityControls, IdentityRecoveryControls } from '@/modules/chat/lib/connection/private/identity';
-import { ChatPrivateDevices } from './chat-private-identities';
 
 import type { ChatPreferences } from '@/modules/chat/model/workspace/chat-workspace';
 import type { ChatHistoryControls } from '@/modules/chat/ui/settings/chat-history-settings';
@@ -17,11 +14,9 @@ import {
 } from '@/modules/chat/ui/settings/chat-notification-settings';
 import { Switch } from '@/shared/ui/switch';
 
-type ChatSettingsCategory = 'display' | 'notifications' | 'history' | 'private';
+type ChatSettingsCategory = 'display' | 'notifications' | 'history';
 
 export function ChatSettings({
-  identity,
-  identityRecovery,
   chat,
   notifications,
   appearance,
@@ -29,8 +24,6 @@ export function ChatSettings({
   preferences,
   onPreferenceChange,
 }: {
-  identity: IdentityControls;
-  identityRecovery: IdentityRecoveryControls;
   chat: ChatHistoryControls;
   notifications: ChatNotificationControls;
   appearance: ReactNode;
@@ -46,7 +39,6 @@ export function ChatSettings({
     { key: 'display', icon: Palette },
     { key: 'notifications', icon: Bell },
     { key: 'history', icon: HardDrive },
-    { key: 'private', icon: ShieldCheck },
   ] as const;
   return (
     <div className="chat-settings">
@@ -96,13 +88,6 @@ export function ChatSettings({
         ))}
       </div>
       <div className="chat-settings-content">
-        <section role="tabpanel" id={`${id}-private`} aria-labelledby={`${id}-private-tab`} hidden={category !== 'private'}>
-          <header className="chat-settings-heading">
-            <h3>{t('settingsSections.private')}</h3>
-            <p>{t('privateIdentity.devicesInstruction')}</p>
-          </header>
-          {category === 'private' && <ChatPrivateDevices key={identityRecovery.revision} identity={identity} recovery={identityRecovery} />}
-        </section>
         <section
           role="tabpanel"
           id={`${id}-display`}

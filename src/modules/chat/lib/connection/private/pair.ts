@@ -30,23 +30,8 @@ const wipe = (keys: StepKeys) => {
   keys.receipt.fill(0);
 };
 
-export type HandshakeIdentity = {
-  signer: ChatSigner;
-  localRoot: string;
-  localManifest: string;
-  remoteRoot: string;
-  remoteManifest: string;
-  remoteKey: Uint8Array<ArrayBuffer>;
-};
-
-function peerFields(endpoint: PeerEndpoint, root: string, manifest: string) {
-  return [
-    ownerBytes(endpoint.playerUuid),
-    decode(root),
-    decode(endpoint.device),
-    decode(endpoint.endpoint),
-    decode(manifest),
-  ];
+function peerFields(endpoint: PeerEndpoint, key: Uint8Array) {
+  return [ownerBytes(endpoint.playerUuid), decode(endpoint.endpoint), key];
 }
 
 function shareBytes(share: Omit<Share, 'signature'>, context: Uint8Array, previous?: Uint8Array) {
@@ -150,7 +135,6 @@ class Epoch {
     a: boolean,
     send: ChatChain,
     receive: ChatChain,
-    readonly remoteKey: Uint8Array<ArrayBuffer>,
     at: number,
   ) {
     this.id = encode(transcript);
@@ -169,10 +153,7 @@ class Epoch {
 type Attempt = {
   generation: number;
   until: number;
-  abort: AbortController;
-  phase: 'identity' | 'reply' | 'kem' | 'confirm' | 'open';
-  context?: Uint8Array<ArrayBuffer>;
-  identity?: HandshakeIdentity;
+  phase: 'reply' | 'kem' | 'confirm' | 'open';
   localKem?: ChatKem;
   remoteKem?: string;
   hello?: Uint8Array<ArrayBuffer>;
@@ -193,7 +174,7 @@ interface PairOptions {
   pqc: ChatPqc;
   local: PeerEndpoint;
   remote: PeerEndpoint;
-  authorize: (signal: AbortSignal) => Promise<HandshakeIdentity>;
+  signer: ChatSigner;
   send: (signal: Signal) => void;
   changed: (error?: string) => void;
   now?: () => number;
@@ -202,6 +183,8 @@ interface PairOptions {
 /** One ordered handshake and two directional chains per pair of live transport endpoints. */
 export class PrivatePair {
   private readonly a: boolean;
+  private readonly context: Uint8Array<ArrayBuffer>;
+  private readonly remoteKey: Uint8Array<ArrayBuffer>;
   private readonly now: () => number;
   private generation = 0;
   private current?: Epoch;
@@ -215,6 +198,14 @@ export class PrivatePair {
 
   constructor(private readonly options: PairOptions) {
     this.a = compareEndpoint(options.local, options.remote) < 0;
+    this.remoteKey = decode(options.remote.publicKey);
+    const local = peerFields(options.local, options.signer.publicKey);
+    const remote = peerFields(options.remote, this.remoteKey);
+    this.context = fields(
+      'handshake',
+      suite,
+      ...(this.a ? [...local, ...remote] : [...remote, ...local]),
+    );
     this.now = options.now ?? Date.now;
   }
 
@@ -316,7 +307,7 @@ export class PrivatePair {
             ? this.previous
             : undefined;
       if (!epoch || epoch.readUntil <= at) return undefined;
-      authenticate(epoch.remoteKey);
+      authenticate(this.remoteKey);
       return epoch.rx.open(sequence, use, () => {
         const afterDecryption = this.expire();
         return (
@@ -372,10 +363,6 @@ export class PrivatePair {
     }
   }
 
-  invalidate() {
-    this.discard();
-  }
-
   close() {
     this.closed = true;
     this.discard();
@@ -409,7 +396,6 @@ export class PrivatePair {
     const state = this.attempt;
     this.attempt = undefined;
     if (!state) return;
-    state.abort.abort();
     state.localKem?.close();
     state.outgoing?.fill(0);
     state.keys?.send.close();
@@ -423,8 +409,7 @@ export class PrivatePair {
     const state: Attempt = {
       generation,
       until,
-      abort: new AbortController(),
-      phase: 'identity',
+      phase: this.a ? 'reply' : 'kem',
       replies: new Map(),
     };
     this.attempt = state;
@@ -435,29 +420,6 @@ export class PrivatePair {
   private live(state: Attempt) {
     if (this.closed || this.attempt !== state || this.clock() >= state.until)
       throw new HandshakeError('private_peer_timeout');
-  }
-
-  private async auth(state: Attempt) {
-    try {
-      const identity = await this.options.authorize(state.abort.signal);
-      this.live(state);
-      const { local, remote } = this.options;
-      const self = peerFields(local, identity.localRoot, identity.localManifest);
-      const peer = peerFields(remote, identity.remoteRoot, identity.remoteManifest);
-      state.identity = identity;
-      state.context = fields(
-        'handshake',
-        suite,
-        ...(this.a ? [...self, ...peer] : [...peer, ...self]),
-      );
-    } catch (error) {
-      throw new HandshakeError(
-        error instanceof Error && error.message.startsWith('private_')
-          ? error.message
-          : 'private_identity_unavailable',
-        { cause: error },
-      );
-    }
   }
 
   private async createShare(
@@ -473,20 +435,20 @@ export class PrivatePair {
       nonce: encode(random(32)),
       key: encode(kem.publicKey),
     };
-    const body = shareBytes(share, state.context!, previous);
+    const body = shareBytes(share, this.context, previous);
     const digest = await hash(body);
     this.live(state);
-    const signature = state.identity!.signer.sign(digest);
+    const signature = this.options.signer.sign(digest);
     state[kind] = fields('signed share', body, signature);
     return { ...share, signature: encode(signature) };
   }
 
   private async verifyShare(state: Attempt, signal: Share, previous?: Uint8Array) {
-    const body = shareBytes(signal, state.context!, previous);
+    const body = shareBytes(signal, this.context, previous);
     const digest = await hash(body);
     this.live(state);
     const signature = decode(signal.signature);
-    if (!this.options.pqc.verifyDigest(state.identity!.remoteKey, signature, digest))
+    if (!this.options.pqc.verifyDigest(this.remoteKey, signature, digest))
       throw new HandshakeError('private_peer_authentication_failed');
     state[signal.kind] = fields('signed share', body, signature);
     state.remoteKem = signal.key;
@@ -497,9 +459,7 @@ export class PrivatePair {
       if (this.attempt && this.attempt.phase !== 'open') return;
       const state = this.state(++this.generation);
       this.current?.tx.close();
-      await this.auth(state);
       const hello = await this.createShare(state, 'hello');
-      state.phase = 'reply';
       this.options.send(hello);
     } catch (error) {
       throw handshakeFailure(error);
@@ -509,12 +469,10 @@ export class PrivatePair {
   private async respond(hello: Extract<Share, { kind: 'hello' }>) {
     try {
       const state = this.state(hello.generation);
-      await this.auth(state);
       await this.verifyShare(state, hello);
       this.generation = hello.generation;
       this.current?.tx.close();
       const reply = await this.createShare(state, 'reply', await hash(state.hello!));
-      state.phase = 'kem';
       state.replies.set('hello', { request: JSON.stringify(hello), response: reply });
       this.options.send(reply);
     } catch (error) {
@@ -639,7 +597,7 @@ export class PrivatePair {
       this.previous.tx.close();
       this.previous.readUntil = Math.min(this.previous.readUntil, at + receiveGrace);
     }
-    this.current = new Epoch(id, this.a, send, receive, state.identity!.remoteKey, at);
+    this.current = new Epoch(id, this.a, send, receive, at);
     state.phase = 'open';
     this.schedule();
     this.options.changed();

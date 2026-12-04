@@ -6,7 +6,6 @@ import type { ChatDestination, ChatGameDelivery } from '../../model/chat-destina
 import type { ChatSendResult } from '../../model/chat-delivery';
 import { isValidChatInput, mayReadMessage, type ChatAccess, type ChatMessage } from '../../model/chat-protocol';
 import { browserChatEnvironment, ChatSession, type ChatHistoryPage, type ChatHistoryQuery, type ChatSessionObserver } from './chat-session';
-import type { IdentityAction, IdentityView } from './private/identity';
 import type { PageChatSession, PageCommand, WorkerUpdate } from './chat-port';
 
 type PageResult = ReturnType<typeof createDeferred<ChatHistoryPage>>;
@@ -30,7 +29,6 @@ class SharedPageChat implements PageChatSession {
   private deadline = 0;
   private staff?: boolean;
   private state: ChatConnection = { status: 'idle' };
-  private readonly identities = new Map<number, ReturnType<typeof createDeferred<IdentityView>>>();
   private readonly reads = new Map<number, { results: PageResult[]; pending: Set<number>; cleanup: () => void }>();
   private readonly writes = new Map<number, ReturnType<typeof createDeferred<boolean | 'evicted'>>>();
 
@@ -162,9 +160,6 @@ class SharedPageChat implements PageChatSession {
       for (const r of results) r.reject(new Error('history_unavailable'));
     }
     this.reads.clear();
-    for (const identity of this.identities.values())
-      identity.reject(new Error('private_identity_unavailable'));
-    this.identities.clear();
     for (const write of this.writes.values()) write.resolve(false);
     this.writes.clear();
   }
@@ -227,12 +222,6 @@ class SharedPageChat implements PageChatSession {
         this.observer.onEvent(event, () => this.wanted && this.generation === generation);
         break;
       }
-      case 'identity': {
-        const request = this.identities.get(update.id);
-        if (update.view && this.access) request?.resolve(update.view);
-        else request?.reject(new Error(update.error ?? 'private_identity_unavailable'));
-        break;
-      }
       case 'page': {
         const read = this.reads.get(update.id);
         if (!read || !read.pending.delete(update.index)) break;
@@ -262,27 +251,6 @@ class SharedPageChat implements PageChatSession {
     const requestId = retryId ?? crypto.randomUUID();
     this.post({ type: 'send', destination, text: value, requestId, ...(game && {game}) });
     return { ok: true, requestId, text: value, ...(destination.channel === 'private' && { via: 'worker' as const }) };
-  }
-
-  async privateIdentity(action: IdentityAction, signal?: AbortSignal): Promise<IdentityView> {
-    if (this.direct) return this.direct.privateIdentity(action, signal);
-    if (!this.access || signal?.aborted || this.identities.size >= 8)
-      throw new Error('private_identity_unavailable');
-    const id = ++this.serial;
-    const result = createDeferred<IdentityView>();
-    const abort = () => {
-      result.reject(new Error('private_identity_unavailable'));
-      if (this.worker) this.post({ type: 'cancel', id });
-    };
-    this.identities.set(id, result);
-    signal?.addEventListener('abort', abort, { once: true });
-    try {
-      this.post({ type: 'identity', id, action });
-      return await result.promise;
-    } finally {
-      this.identities.delete(id);
-      signal?.removeEventListener('abort', abort);
-    }
   }
 
   readHistory(query: ChatHistoryQuery, signal?: AbortSignal) { return this.readHistories([query], signal)[0]; }

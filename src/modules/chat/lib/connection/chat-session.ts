@@ -21,7 +21,6 @@ import { ChatHistoryRequests, type ChatHistoryQuery, type ChatHistoryPage } from
 export type { ChatHistoryQuery, ChatHistoryPage } from './chat-history-requests';
 
 import type { PrivateSession } from './chat-private-session';
-import type { IdentityAction } from './private/identity';
 
 const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
 
@@ -55,7 +54,7 @@ export interface ChatSessionObserver {
   onRefreshAccount: () => void;
 }
 
-type PrivateChannel = Pick<PrivateSession, 'connected' | 'forget' | 'identity' | 'receive' | 'send' | 'close'>;
+type PrivateChannel = Pick<PrivateSession, 'connected' | 'forget' | 'receive' | 'send' | 'close'>;
 
 export interface ChatSessionEnvironment {
   createTransport: () => ChatSessionTransport;
@@ -145,14 +144,6 @@ export class ChatSession {
 
   get accessDeadline(): number {
     return this.access ? this.connection!.deadline : 0;
-  }
-
-  async privateIdentity(action: IdentityAction, signal?: AbortSignal) {
-    const connection = this.connection;
-    if (!connection?.private || !this.access) throw new Error('private_identity_unavailable');
-    const result = await connection.private.identity(action, signal);
-    if (!this.current(connection) || !this.access) throw new Error('private_identity_unavailable');
-    return result;
   }
 
   readHistory(query: ChatHistoryQuery, signal?: AbortSignal): Promise<ChatHistoryPage> {
