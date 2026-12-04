@@ -4,7 +4,7 @@ import { ChatTransport, UnconfiguredChatTransport, UnsupportedChatTransport } fr
 import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { isTerminalChatClose } from '@/modules/chat/model/chat-connection';
 import type { ChatSendResult } from '@/modules/chat/model/chat-delivery';
-import { type ChatDestination, type ChatGameSessions, gameSessionsFor } from '@/modules/chat/model/chat-destination';
+import { type ChatDestination, type ChatGameDelivery, gameSessionsFor } from '@/modules/chat/model/chat-destination';
 import type {
   ChatAccess,
   ChatMessage,
@@ -216,7 +216,7 @@ export class ChatSession {
     destination: ChatDestination,
     text: string,
     retryId?: string,
-    game?: ChatGameSessions,
+    game?: ChatGameDelivery,
   ): ChatSendResult {
     const connection = this.connection;
     const value = text.trim();
@@ -225,22 +225,12 @@ export class ChatSession {
     if (!isValidChatInput(value)) return { ok: false, error: 'invalid_message' };
     if (destination.channel === 'staff' && !access.staff)
       return { ok: false, error: 'staff_required' };
-    if (destination.channel === 'private') {
-      const peer = this.presence.players.find(({ playerUuid }) => playerUuid === destination.targetUuid);
-      if (!peer) return { ok: false, error: 'recipient_unavailable' };
-      if (!game && !peer.webConnections) return { ok: false, error: 'private_web_offline' };
-    }
     if (connection.transport.bufferedAmount > 16 * 1024) return { ok: false, error: 'chat_busy' };
     const requestId = retryId ?? crypto.randomUUID();
     const privateSend = destination.channel === 'private';
     try {
       if (destination.channel === 'private') {
         if (!connection.private) return { ok: false, error: 'private_key_unverified' };
-        if (game) {
-          const current = gameSessionsFor(this.presence.players, this.owner, destination.targetUuid);
-          if (!current || current.sender !== game.sender || current.target !== game.target)
-            return { ok: false, error: 'private_required' };
-        }
         connection.private.send(requestId, destination.targetUuid, destination.name, value, game);
       } else {
         connection.transport.send({ type: 'send', requestId, text: value, channel: destination.channel });

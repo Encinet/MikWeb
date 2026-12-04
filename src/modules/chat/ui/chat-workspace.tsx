@@ -22,7 +22,7 @@ import { closeChatActionMenus } from '@/modules/chat/lib/chat-action-menu-events
 import { focusChatConversation } from '@/modules/chat/lib/chat-conversation-focus';
 import { keepChatWorkspace } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
-import type { ChatDestination } from '@/modules/chat/model/chat-destination';
+import type { ChatDestination, ChatGameDelivery } from '@/modules/chat/model/chat-destination';
 import { destinationKey, gameSessionsFor } from '@/modules/chat/model/chat-destination';
 import { chatConnectionLabel, chatWorkspaceFeedback } from '@/modules/chat/model/chat-feedback';
 import { chatInputHistory } from '@/modules/chat/model/chat-input-history';
@@ -247,8 +247,12 @@ export function ChatWorkspace({
   const webAvailable = Boolean(peer?.webConnections);
   const game = peer && gameSessionsFor(players, owner, peer.playerUuid);
   const consentKey = game ? [key, game.sender, game.target].join(':') : null;
+  const gameOnly = !webAvailable && game?.target ? game : undefined;
   const gameCopy = game && gameReadableFor === consentKey ? game : undefined;
-  const available = online && channelAllowed && (isChannel || webAvailable || Boolean(gameCopy));
+  const gameDelivery: ChatGameDelivery | undefined = gameCopy
+    ? { sessions: gameCopy }
+    : gameOnly ? { sessions: gameOnly, onlyWhenWebOffline: true } : undefined;
+  const available = online && channelAllowed && (isChannel || webAvailable || Boolean(gameDelivery));
   useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
   const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
     chat.serverHistory[selected.channel],
@@ -267,9 +271,9 @@ export function ChatWorkspace({
     presenceStatus,
     staff: chat.staff,
   });
-  const composeHint = gameCopy
-    ? 'privateGameVisible'
-    : game && !webAvailable ? 'privateGameOnly' : feedback.composeHint;
+  const composeHint = gameOnly
+    ? 'privateWebOffline'
+    : gameCopy ? 'privateGameVisible' : feedback.composeHint;
   const historyWindow = useChatHistoryWindow({
     owner,
     conversation: key,
@@ -338,7 +342,7 @@ export function ChatWorkspace({
       restored && restored.text === draft && destinationKey(restored.destination) === key
         ? restored.requestId
         : undefined;
-    if (available && chat.send(selected, draft, retryId, gameCopy)) {
+    if (available && chat.send(selected, draft, retryId, gameDelivery)) {
       restoredSend.current = null;
       setGameReadableFor(null);
       historyWindow.latest();
@@ -624,7 +628,7 @@ export function ChatWorkspace({
           privacy={
             selected.channel === 'private'
               ? {
-                  gameReadable: Boolean(gameCopy),
+                  gameReadable: Boolean(gameDelivery),
                   webAvailable,
                   onToggle: webAvailable && consentKey
                     ? () => setGameReadableFor(gameCopy ? null : consentKey)

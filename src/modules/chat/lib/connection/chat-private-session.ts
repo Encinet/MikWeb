@@ -1,6 +1,6 @@
 import { isRecord } from '@/shared/lib/is-record';
 
-import type { ChatGameSessions } from '../../model/chat-destination';
+import type { ChatGameDelivery } from '../../model/chat-destination';
 import {
   privateDelivery,
   privateDirectory,
@@ -13,7 +13,7 @@ type Pending = {
   target: string;
   name: string;
   text: string;
-  game?: ChatGameSessions;
+  game?: ChatGameDelivery;
   sealing: boolean;
 };
 export class PrivateSession {
@@ -36,14 +36,14 @@ export class PrivateSession {
     }
   }
 
-  send(id: string, target: string, name: string, text: string, game?: ChatGameSessions) {
+  send(id: string, target: string, name: string, text: string, game?: ChatGameDelivery) {
     if (this.closed || (!game && !this.ready) || this.pending.size >= 8 || this.pending.has(id))
       throw new Error('chat_busy');
     this.pending.set(id, { target, name, text, game, sealing: false });
     try {
       this.wire(
-        game
-          ? { type: 'privateGamePrepare', requestId: id, targetUuid: target, sessions: game }
+        game && !game.onlyWhenWebOffline
+          ? { type: 'privateGamePrepare', requestId: id, targetUuid: target, sessions: game.sessions }
           : { type: 'privateEndpoints', requestId: id, targetUuid: target },
       );
     } catch (error) {
@@ -80,9 +80,9 @@ export class PrivateSession {
         throw new Error('invalid_game_key');
       const id = event.requestId;
       const p = this.pending.get(id);
-      if (!p?.game || p.target !== event.targetUuid || p.sealing) return true;
+      if (!p?.game || p.game.onlyWhenWebOffline || p.target !== event.targetUuid || p.sealing) return true;
       p.sealing = true;
-      const sessions = p.game;
+      const sessions = p.game.sessions;
       void sealGameCopy(event.key, p.text)
         .then((sealed) => {
           if (!this.closed && this.pending.get(id) === p)
@@ -102,7 +102,7 @@ export class PrivateSession {
     if (event.type === 'privateEndpoints') {
       const dir = privateDirectory.parse(event);
       const p = this.pending.get(dir.requestId);
-      if (p?.target !== dir.targetUuid || p.game || p.sealing) return true;
+      if (p?.target !== dir.targetUuid || (p.game && !p.game.onlyWhenWebOffline) || p.sealing) return true;
       p.sealing = true;
       void this.identity
         .seal(dir.requestId, p.target, p.name, p.text, dir.endpoints)
@@ -147,6 +147,21 @@ export class PrivateSession {
           this.outstanding--;
         });
       return true;
+    }
+    if (event.type === 'error' && event.error === 'private_web_offline' && typeof event.requestId === 'string') {
+      const id = event.requestId;
+      const p = this.pending.get(id);
+      // A game fallback is selected during recipient lookup, before sealing starts.
+      if (p?.game?.onlyWhenWebOffline && !p.sealing) {
+        const { sessions } = p.game;
+        p.game = { sessions };
+        try {
+          this.wire({ type: 'privateGamePrepare', requestId: id, targetUuid: p.target, sessions });
+        } catch {
+          this.fail(id, 'chat_busy');
+        }
+        return true;
+      }
     }
     if ((event.type === 'accepted' || event.type === 'error') && typeof event.requestId === 'string')
       this.forget(event.requestId);

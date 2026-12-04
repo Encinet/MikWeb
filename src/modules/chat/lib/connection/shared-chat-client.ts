@@ -2,7 +2,7 @@ import { CHAT_PROTOCOL_VERSION } from '@/shared/config/service-config';
 import { createDeferred } from '@/shared/lib/deferred';
 import { saveHistory, type HistoryLease } from '../history/chat-history';
 import type { ChatConnection } from '../../model/chat-connection';
-import type { ChatDestination, ChatGameSessions } from '../../model/chat-destination';
+import type { ChatDestination, ChatGameDelivery } from '../../model/chat-destination';
 import type { ChatSendResult } from '../../model/chat-delivery';
 import { isValidChatInput, mayReadMessage, type ChatAccess, type ChatMessage } from '../../model/chat-protocol';
 import { browserChatEnvironment, ChatSession, type ChatHistoryPage, type ChatHistoryQuery, type ChatSessionObserver } from './chat-session';
@@ -241,7 +241,7 @@ class SharedPageChat implements PageChatSession {
     }
   }
 
-  send(destination: ChatDestination, text: string, retryId?: string, game?: ChatGameSessions): ChatSendResult {
+  send(destination: ChatDestination, text: string, retryId?: string, game?: ChatGameDelivery): ChatSendResult {
     if (this.direct) return this.direct.send(destination, text, retryId, game);
     const value = text.trim();
     if (!this.access || !value) return { ok: false };

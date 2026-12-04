@@ -5,12 +5,15 @@ import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, test } from 'node:test';
 import { act } from 'react';
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
+import { PrivateSession } from '@/modules/chat/lib/connection/chat-private-session';
+import { PrivateIdentity, type PrivateRequest } from '@/modules/chat/lib/connection/chat-private';
 import type {
   ChatHistoryPage,
   ChatHistoryQuery,
   ChatSessionTransport,
 } from '@/modules/chat/lib/connection/chat-session';
 import { ChatSession } from '@/modules/chat/lib/connection/chat-session';
+import type { ChatGameSessions } from '@/modules/chat/model/chat-destination';
 import { loadHistory } from '@/modules/chat/lib/history/chat-history';
 import {
   deleteChatHistoryDatabase,
@@ -33,8 +36,9 @@ class Socket implements ChatSessionTransport {
   constructor(readonly server: Server) {}
   send(request: Parameters<ChatSessionTransport['send']>[0]) {
     if (request.type === 'send') this.server.sends.push({socket:this,requestId:request.requestId,text:request.text});
-    else if (request.type === 'privateGamePrepare') this.server.sends.push({socket:this,requestId:request.requestId,text:''});
-    else if (request.type === 'receipts') {
+    else if (request.type === 'privateGamePrepare') {
+      this.server.sends.push({ socket: this, requestId: request.requestId, text: '', game: request.sessions });
+    } else if (request.type === 'receipts') {
       const items: { requestId: string; messageId: string }[] = [];
       for (const { message } of this.server.rows) {
         if (message.kind === 'user' && message.sender.playerUuid === OWNER &&
@@ -77,7 +81,7 @@ class Server {
   requests: ChatHistoryQuery[] = [];
   sockets: Socket[] = [];
   pending: { socket: Socket; page: ChatHistoryPage }[] = [];
-  sends: { socket: Socket; requestId: string; text: string }[] = [];
+  sends: { socket: Socket; requestId: string; text: string; game?: ChatGameSessions }[] = [];
   hold = true;
   holdBackfill = false;
   sendPresence = true;
@@ -301,7 +305,13 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   );
 });
 
-test('the private chat lock requires web presence and preserves the draft when delivery is blocked', async (t) => {
+test('private messages can be submitted to an online game session with the web lock disabled', async (t) => {
+  const requests: PrivateRequest[] = [];
+  server.environment.privateSession = async (owner, wire, emit) =>
+    new PrivateSession(await PrivateIdentity.open(owner), (request) => {
+      requests.push(request);
+      wire(request);
+    }, emit);
   const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
     configurable: true,
@@ -317,7 +327,7 @@ test('the private chat lock requires web presence and preserves the draft when d
       <ChatWorkspace account={account} appearance={null} />
     </NextIntlClientProvider>
   ));
-  await until(() => server.pending.length > 0);
+  await until(() => server.pending.length > 0 && requests.some((request) => request.type === 'privateRegister'));
   const socket = server.sockets[0];
   const peer = { playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 2 };
   await act(async () => {
@@ -355,23 +365,26 @@ test('the private chat lock requires web presence and preserves the draft when d
   assert.equal(send.disabled, false);
 
   await webConnections(0);
-  assert.equal(send.disabled, true);
+  assert.equal(send.disabled, false);
+  assert.equal(send.type, 'submit');
+  assert.equal(send.getAttribute('aria-label'), translations.chat.send);
   assert.equal(lock.disabled, true);
   assert.equal(lock.dataset.state, 'unavailable');
   await act(async () => lock.click());
-  assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  assert.equal(lock.getAttribute('aria-pressed'), 'false');
   assert.equal(input.value, draft);
   const hint = form.querySelector('[role="status"]');
   assert.ok(hint);
   assert.ok(hint.classList.contains('sr-only'));
-  assert.equal(hint.textContent, translations.chat.privateGameOnly);
+  assert.equal(hint.textContent, translations.chat.privateWebOffline);
   assert.equal(send.getAttribute('aria-describedby'), hint.id);
-  await submit();
   assert.equal(server.sends.length, 0);
 
   await webConnections(1);
   assert.equal(send.disabled, false);
+  assert.equal(send.getAttribute('aria-label'), translations.chat.send);
   assert.equal(lock.disabled, false);
+  assert.equal(lock.getAttribute('aria-pressed'), 'true');
   assert.equal(input.value, draft);
   assert.equal(server.sends.length, 0);
 
@@ -383,20 +396,24 @@ test('the private chat lock requires web presence and preserves the draft when d
   assert.equal(input.value, draft);
   assert.equal(hint.textContent, translations.chat.privateOffline);
 
-  await webConnections(1);
-  await act(async () => lock.click());
-  assert.equal(lock.getAttribute('aria-pressed'), 'false');
-  assert.equal(lock.dataset.state, 'off');
   await webConnections(0);
   assert.equal(lock.disabled, true);
   assert.equal(lock.dataset.state, 'unavailable');
   assert.equal(send.disabled, false);
   await submit();
+  const lookup = requests.at(-1);
+  assert.equal(lookup?.type, 'privateEndpoints');
+  assert.equal(server.sends.length, 0);
+  await act(async () => socket.receive({ type: 'error', requestId: lookup.requestId, error: 'private_web_offline' }));
   assert.equal(server.sends.length, 1);
+  assert.deepEqual(server.sends[0].game, { sender: '', target: peer.gameSession });
   assert.equal(input.value, '');
-  assert.equal(lock.getAttribute('aria-pressed'), 'true');
   assert.equal(send.disabled, true);
 
+  await webConnections(1);
+  await act(async () => lock.click());
+  assert.equal(lock.getAttribute('aria-pressed'), 'false');
+  assert.equal(lock.dataset.state, 'off');
   await webConnections(1, false);
   assert.equal(lock.disabled, true);
   assert.equal(lock.dataset.state, 'on');
@@ -695,7 +712,7 @@ test('an unconfirmed private send stays local across reconnect without a history
   const first = server.sockets[0];
   await act(async () => {
     first.receive({ type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }], staffPlayers: [] });
-    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'ack lost', undefined, {sender:'', target:PEER}));
+    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'ack lost', undefined, { sessions: { sender: '', target: PEER } }));
   });
   const sent = server.sends.at(-1)!;
   server.add(message({ id: 'committed-private', channel: 'private', sender: player(OWNER), targetUuid: PEER,

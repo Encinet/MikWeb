@@ -1,6 +1,6 @@
 import type { HistoryLease } from '../history/chat-history';
 import type { ChatConnection } from '../../model/chat-connection';
-import type { ChatDestination, ChatGameSessions } from '../../model/chat-destination';
+import type { ChatDestination, ChatGameDelivery } from '../../model/chat-destination';
 import type { ChatMessage } from '../../model/chat-protocol';
 import type { ChatHistoryPage, ChatHistoryQuery, ChatSession, ChatSessionEvent } from './chat-session';
 
@@ -12,7 +12,7 @@ export type PageChatSession = Pick<ChatSession,
 export type PageCommand =
   | { type: 'attach'; owner: string; scope: string }
   | { type: 'retry' | 'recover' | 'detach' | 'probe' }
-  | { type: 'send'; destination: ChatDestination; text: string; requestId: string; game?: ChatGameSessions }
+  | { type: 'send'; destination: ChatDestination; text: string; requestId: string; game?: ChatGameDelivery }
   | { type: 'read'; id: number; queries: ChatHistoryQuery[] }
   | { type: 'cancel'; id: number }
   | { type: 'persist'; id: number; epoch: string; messageId: string };

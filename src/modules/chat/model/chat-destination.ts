@@ -8,6 +8,11 @@ export interface ChatGameSessions {
   target: string;
 }
 
+export interface ChatGameDelivery {
+  sessions: ChatGameSessions;
+  onlyWhenWebOffline?: true;
+}
+
 export function gameSessionsFor(
   players: readonly { playerUuid: string; gameSession?: string }[],
   owner: string,

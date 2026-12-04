@@ -1,3 +1,4 @@
+import type { ChatSessionEnvironment } from '@/modules/chat/lib/connection/chat-session';
 import type { ChatUserMessage } from '@/modules/chat/model/chat-protocol';
 
 export const OWNER = '11111111-1111-4111-8111-111111111111';
@@ -26,10 +27,11 @@ export function player(uuid: string, name = 'Alex') {
 }
 
 // Session tests inject only the key exchange boundary. The real WASM exchange is exercised separately.
-export const testPrivateChannel = async (_owner: string, wire: (r: import('@/modules/chat/lib/connection/chat-private').PrivateRequest) => void) => ({
+export const testPrivateChannel: ChatSessionEnvironment['privateSession'] = async (_owner, wire) => ({
   connected() {}, forget() {}, receive() { return false; }, close() {},
-  send(id: string, target: string, _name: string, _text: string, game?: import('@/modules/chat/model/chat-destination').ChatGameSessions) {
-    if (!game) throw new Error('Use a real private endpoint for encrypted sends');
-    wire({type:'privateGamePrepare', requestId:id, targetUuid:target, sessions:game});
+  send(id, target, _name, _text, game) {
+    wire(game && !game.onlyWhenWebOffline
+      ? { type: 'privateGamePrepare', requestId: id, targetUuid: target, sessions: game.sessions }
+      : { type: 'privateEndpoints', requestId: id, targetUuid: target });
   },
 });

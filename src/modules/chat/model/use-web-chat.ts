@@ -30,7 +30,7 @@ import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { isTerminalChatClose } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import { acceptChatDelivery, unconfirmedChatDeliveries } from '@/modules/chat/model/chat-delivery';
-import type { ChatDestination, ChatGameSessions } from '@/modules/chat/model/chat-destination';
+import type { ChatDestination, ChatGameDelivery } from '@/modules/chat/model/chat-destination';
 import type {
   ChatAccess,
   ChatMessage,
@@ -791,7 +791,7 @@ export function useWebChat() {
   }, [owner, verified, accountStaff, applyPermissions]);
 
   const send = useCallback(
-    (destination: ChatDestination, text: string, retryId?: string, game?: ChatGameSessions): boolean => {
+    (destination: ChatDestination, text: string, retryId?: string, game?: ChatGameDelivery): boolean => {
       if (historyAccess.current !== 'ready') return false;
       const result = session.current?.send(destination, text, retryId, game);
       if (!result?.ok) {

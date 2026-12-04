@@ -54,6 +54,42 @@ test('only explicit sends look up recipients and connected endpoints renew expir
   }
 });
 
+test('a message with a game fallback stays encrypted once mikd supplies web recipients', async (t) => {
+  const [alice, bob] = await Promise.all([OWNER, PEER].map((owner) => PrivateIdentity.open(owner)));
+  const requests: PrivateRequest[] = [];
+  const encrypted = Promise.withResolvers<PrivateRequest>();
+  const session = new PrivateSession(alice, (request) => {
+    requests.push(request);
+    if (request.type === 'privateSend') encrypted.resolve(request);
+  }, (event) => encrypted.reject(new Error(JSON.stringify(event))));
+  t.after(() => {
+    session.close();
+    bob.close();
+  });
+  session.connected();
+  session.receive({ type: 'privateReady' });
+  const id = crypto.randomUUID();
+  session.send(id, PEER, 'Bob', 'Private', {
+    sessions: { sender: '', target: PEER },
+    onlyWhenWebOffline: true,
+  });
+  assert.deepEqual(requests.at(-1), { type: 'privateEndpoints', requestId: id, targetUuid: PEER });
+  assert.equal(session.receive({
+    type: 'privateEndpoints',
+    requestId: id,
+    targetUuid: PEER,
+    endpoints: [alice, bob].map((device) => ({
+      playerUuid: device.owner,
+      playerName: device === bob ? 'Bob' : 'Alice',
+      key: device.registration().key,
+      prekey: device.prekey(),
+    })),
+  }), true);
+  await encrypted.promise;
+  assert.equal(session.receive({ type: 'error', requestId: id, error: 'private_web_offline' }), false);
+  assert.deepEqual(requests.map(({ type }) => type), ['privateRegister', 'privateEndpoints', 'privateSend']);
+});
+
 test('signed device envelopes use independent, single-use ML-KEM keys even within one login', async (t) => {
   const seeds: { bytes: Uint8Array; memory: ArrayBuffer }[] = [];
   const random = crypto.getRandomValues.bind(crypto);

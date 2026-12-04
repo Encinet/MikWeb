@@ -502,7 +502,7 @@ test('manual retry aborts stalled authorization and preserves an authorized conn
   assert.equal(h.session.hasHistory, true);
 });
 
-test('sending requires an authorized identity, current permissions, an online recipient and capacity', async () => {
+test('sending checks local permissions and capacity and leaves private delivery to mikd', async () => {
   const h = harness();
   try {
     h.session.retry();
@@ -519,28 +519,30 @@ test('sending requires an authorized identity, current permissions, an online re
     });
     await Promise.resolve();
     const destination = { channel: 'private', targetUuid: PEER, name: 'Alex' } as const;
-    assert.deepEqual(h.session.send(destination, 'Private'), {
-      ok: false,
-      error: 'recipient_unavailable',
+    const encrypted = h.session.send(destination, 'Private');
+    assert.ok(encrypted.ok);
+    assert.deepEqual(JSON.parse(transport.sent[0]), {
+      type: 'privateEndpoints', requestId: encrypted.requestId, targetUuid: PEER,
     });
+    transport.receive({ type: 'error', requestId: encrypted.requestId, error: 'recipient_unavailable' });
+    assert.equal(h.events.at(-1)?.event.type, 'error');
     transport.receive({
       type: 'presence',
       players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }],
       staffPlayers: [],
     });
-    assert.deepEqual(h.session.send(destination, 'Private'), { ok: false, error: 'private_web_offline' });
-    assert.equal(transport.sent.length, 0);
     const consent = { sender: '', target: PEER };
+    const game = { sessions: consent };
     transport.bufferedAmount = 16 * 1024 + 1;
-    assert.deepEqual(h.session.send(destination, 'Private', undefined, consent), {
+    assert.deepEqual(h.session.send(destination, 'Private', undefined, game), {
       ok: false,
       error: 'chat_busy',
     });
     transport.bufferedAmount = 0;
-    const result = h.session.send(destination, '  Private  ', undefined, consent);
+    const result = h.session.send(destination, '  Private  ', undefined, game);
     assert.ok(result.ok);
     assert.equal(result.text, 'Private');
-    assert.deepEqual(JSON.parse(transport.sent[0]), {
+    assert.deepEqual(JSON.parse(transport.sent[1]), {
       type: 'privateGamePrepare',
       requestId: result.requestId,
       targetUuid: PEER,
@@ -551,11 +553,14 @@ test('sending requires an authorized identity, current permissions, an online re
       players: [{ playerUuid: PEER, name: 'Alex', gameSession: OTHER, webConnections: 0 }],
       staffPlayers: [],
     });
-    assert.deepEqual(h.session.send(destination, 'After relog', undefined, consent), {
-      ok: false,
-      error: 'private_required',
+    const relog = h.session.send(destination, 'After relog', undefined, game);
+    assert.ok(relog.ok);
+    assert.deepEqual(JSON.parse(transport.sent[2]), {
+      type: 'privateGamePrepare', requestId: relog.requestId, targetUuid: PEER, sessions: consent,
     });
-    assert.equal(transport.sent.length, 1);
+    const refused = { type: 'error', requestId: relog.requestId, error: 'private_required' };
+    transport.receive(refused);
+    assert.deepEqual(h.events.at(-1)?.event, refused);
   } finally {
     h.session.stop();
   }
@@ -859,7 +864,7 @@ test('reconnecting only requests receipts for archived channels', async () => {
     type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }], staffPlayers: [],
   });
   await Promise.resolve();
-  const privateSend = h.session.send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'only once', undefined, {sender:'', target:PEER});
+  const privateSend = h.session.send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'only once', undefined, { sessions: { sender: '', target: PEER } });
   const missing = h.session.send({ channel: 'public' }, 'uncertain');
   const restricted = h.session.send({ channel: 'staff' }, 'staff only');
   assert.ok(privateSend.ok && missing.ok && restricted.ok);
