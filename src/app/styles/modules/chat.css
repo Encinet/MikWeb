@@ -507,6 +507,25 @@ button.chat-icon-button:not(:disabled):active {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.chat-message__privacy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--theme-accent-strong);
+  white-space: nowrap;
+}
+.chat-message__privacy-label {
+  display: none;
+}
+@media (width > 820px) and (hover: hover) and (pointer: fine) {
+  .chat-message__privacy:hover .chat-message__privacy-label,
+  .chat-message:has(:focus-visible) .chat-message__privacy-label {
+    display: inline;
+  }
+}
 .chat-message__line {
   position: relative;
   border-radius: 0.5rem;
@@ -754,11 +773,11 @@ button.chat-icon-button:not(:disabled):active {
 .chat-icon-button.chat-compose-privacy {
   padding: 0;
 }
-.chat-compose-privacy[aria-pressed="true"] {
+.chat-compose-privacy[aria-pressed="false"] {
   color: var(--theme-accent-amber-strong);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.chat-compose-privacy[aria-pressed="true"]:not(:disabled):is(:hover, :active) {
+.chat-compose-privacy[aria-pressed="false"]:not(:disabled):is(:hover, :active) {
   color: var(--theme-accent-amber-strong);
   background: color-mix(in srgb, currentColor 17%, transparent);
 }
@@ -843,14 +862,20 @@ button.chat-icon-button:not(:disabled):active {
 .chat-character-count.is-over-limit {
   color: var(--theme-accent-red);
 }
+.chat-compose-hint,
 .chat-compose-error {
   width: min(100%, var(--chat-content-width));
   margin: 0.45rem auto 0;
   padding-inline: 0.75rem;
-  color: var(--theme-accent-red);
   font-size: 0.8125rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.chat-compose-hint {
+  color: var(--theme-text-muted-strong);
+}
+.chat-compose-error {
+  color: var(--theme-accent-red);
 }
 .chat-dialog.app-dialog-window {
   --app-dialog-width: 26rem;

@@ -12,6 +12,10 @@ export interface ChatPendingEntry extends PendingChatMessage {
 
 export type ChatTimelineEntry = ChatMessage | ChatPendingEntry;
 
+export function isEncryptedChatMessage(message: ChatTimelineEntry): boolean {
+  return message.kind === 'user' && message.encrypted === true;
+}
+
 export function chatDayKey(timestamp: number) {
   const date = new Date(timestamp);
   return [date.getFullYear(), date.getMonth(), date.getDate()].join('-');
@@ -55,6 +59,7 @@ export function chatTimelineGroups(
       message.kind !== 'server' &&
       last.sender.id === message.sender.id &&
       sameChatSource(last.source, message.source) &&
+      isEncryptedChatMessage(last) === isEncryptedChatMessage(message) &&
       Math.abs(message.createdAt - last.createdAt) < 180_000;
     const sameActivity =
       last?.kind === 'server' &&

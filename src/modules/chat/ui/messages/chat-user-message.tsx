@@ -1,12 +1,13 @@
 'use client';
 
-import { Gamepad2, Globe, LockKeyhole, LockKeyholeOpen } from 'lucide-react';
+import { Gamepad2, Globe, LockKeyhole } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { memo, useCallback, useId, useState } from 'react';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import type { ChatUserMessage } from '@/modules/chat/model/chat-protocol';
 import { messageCursor } from '@/modules/chat/model/chat-reading';
 import type { ChatPendingEntry } from '@/modules/chat/model/chat-timeline';
+import { isEncryptedChatMessage } from '@/modules/chat/model/chat-timeline';
 import { ChatDeliveryFeedback } from '@/modules/chat/ui/feedback/chat-delivery-feedback';
 import { ChatContextMenu } from '@/modules/chat/ui/menus/chat-context-menu';
 import { ChatAuthorAvatar } from '@/modules/chat/ui/messages/chat-author-avatar';
@@ -42,6 +43,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
 }) {
   const t = useTranslations('chat');
   const contentId = useId();
+  const privacyId = useId();
   const [textToSelect, setTextToSelect] = useState<string | null>(null);
   const { locale, translation, toggleTranslation, translateFrom } = useChatMessageTranslation(
     message.kind === 'user' ? message.content : null,
@@ -55,9 +57,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
     message.source.kind === 'social'
       ? message.source.platformName
       : t(`source.${message.source.kind}`);
-  const privacy = message.kind === 'user' && message.channel === 'private'
-    ? {Icon: message.encrypted ? LockKeyhole : LockKeyholeOpen, label: t(message.encrypted ? 'privateEncrypted' : 'privateGameVisible')}
-    : null;
+  const privacyLabel = isEncryptedChatMessage(message) ? t('privateEncryptedLabel') : null;
   const SourceIcon = message.source.kind === 'game' ? Gamepad2 : Globe;
   return (
     <>
@@ -86,6 +86,12 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
               <time dateTime={new Date(message.createdAt).toISOString()} title={title}>
                 {time}
               </time>
+              {startsGroup && privacyLabel ? (
+                <span className="chat-message__privacy" role="img" aria-labelledby={privacyId}>
+                  <LockKeyhole size={12} aria-hidden="true" />
+                  <span id={privacyId} className="chat-message__privacy-label">{privacyLabel}</span>
+                </span>
+              ) : null}
             </div>
           </div>
           <ChatContextMenu
@@ -120,6 +126,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                 className={`chat-message__line chat-message-entry${message.kind === 'pending' ? ' chat-delivery-line' : ''}${highlight ? ' is-highlighted' : ''}${message.kind === 'user' && message.mentioned && message.sender.playerUuid !== owner ? ' is-mentioned' : ''}`}
                 data-chat-message={message.kind === 'user' ? message.id : undefined}
                 data-delivery={message.kind === 'pending' ? message.status : undefined}
+                aria-describedby={privacyLabel ? privacyId : undefined}
                 aria-busy={
                   (message.kind === 'pending' && message.status === 'sending') || undefined
                 }
@@ -130,8 +137,11 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                   <button
                     {...keyboard}
                     className="chat-context-keyboard"
-                    aria-describedby={contentId}
+                    aria-describedby={privacyLabel ? `${contentId} ${privacyId}` : contentId}
                   />
+                ) : null}
+                {!startsGroup && privacyLabel ? (
+                  <span id={privacyId} className="sr-only">{privacyLabel}</span>
                 ) : null}
                 <p className="chat-message__text" id={contentId}>
                   <ChatMessageContent
@@ -139,9 +149,6 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                   />
                   <span ref={attach} className="chat-read-sentinel" aria-hidden="true" />
                 </p>
-                {privacy ? (
-                  <span title={privacy.label}><privacy.Icon size={12} aria-label={privacy.label} /></span>
-                ) : null}
                 {translation?.kind === 'translated' ? (
                   <p className="chat-message__translation">
                     <span className="sr-only">{t('translation.result')} </span>

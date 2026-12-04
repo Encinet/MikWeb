@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { HistoryStreams } from './history-stream-fixture';
+import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, test } from 'node:test';
 import { act } from 'react';
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
@@ -17,6 +18,8 @@ import {
 } from '@/modules/chat/lib/history/chat-history-database';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
+import { ChatWorkspace } from '@/modules/chat/ui/chat-workspace';
+import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 import { testPrivateChannel, message, OWNER, order, PEER, player } from './fixtures';
 
@@ -211,7 +214,7 @@ function state() {
   assert.ok(current);
   return current;
 }
-async function mount(verified = true) {
+async function mount(verified = true, content = <Harness />) {
   await act(async () =>
     browser.root.render(
       <AuthStateContext
@@ -225,7 +228,7 @@ async function mount(verified = true) {
           logout: async () => {},
         }}
       >
-        <Harness />
+        {content}
       </AuthStateContext>,
     ),
   );
@@ -296,6 +299,93 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   assert.ok(
     server.requests.slice(start).every((request) => Boolean(request.since) && !request.page),
   );
+});
+
+test('private drafts wait for web presence unless game delivery is chosen for that message', async (t) => {
+  const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+  Object.defineProperty(globalThis, 'requestAnimationFrame', {
+    configurable: true,
+    value: browser.window.requestAnimationFrame.bind(browser.window),
+  });
+  t.after(() => {
+    if (previousFrame) Object.defineProperty(globalThis, 'requestAnimationFrame', previousFrame);
+    else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
+  });
+  browser.window.history.replaceState(null, '', '/en/chat');
+  await mount(true, (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
+      <ChatWorkspace account={account} appearance={null} />
+    </NextIntlClientProvider>
+  ));
+  await until(() => server.pending.length > 0);
+  const socket = server.sockets[0];
+  const peer = { playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 2 };
+  await act(async () => {
+    socket.receive({ type: 'presence', revision: 1, players: [peer], staffPlayers: [] });
+    server.release();
+  });
+  const player = document.querySelector<HTMLButtonElement>('.chat-panel-results [data-chat-panel-result]');
+  assert.ok(player);
+  await act(async () => player.click());
+  const form = document.querySelector<HTMLFormElement>('.chat-compose');
+  const input = form?.querySelector('input');
+  const send = form?.querySelector<HTMLButtonElement>('.chat-send');
+  const lock = form?.querySelector<HTMLButtonElement>('.chat-compose-privacy');
+  assert.ok(form && input && send && lock);
+  const draft = 'Keep this draft';
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(input, draft);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.equal(send.disabled, false);
+  assert.equal(lock.getAttribute('aria-pressed'), 'true');
+
+  let revision = 1;
+  const webConnections = (count: number) => act(async () => {
+    socket.receive({
+      type: 'presenceDelta', base: revision, revision: ++revision, remove: [],
+      upsert: [{ index: 0, player: { ...peer, webConnections: count } }],
+    });
+  });
+  const submit = () => act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  await webConnections(1);
+  assert.equal(send.disabled, false);
+
+  await webConnections(0);
+  assert.equal(send.disabled, true);
+  assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  assert.equal(input.value, draft);
+  const hint = document.querySelector('.chat-compose-hint');
+  assert.equal(hint?.textContent, translations.chat.privateGameOnly);
+  assert.equal(send.getAttribute('aria-describedby'), hint?.id);
+  await submit();
+  assert.equal(server.sends.length, 0);
+
+  await webConnections(1);
+  assert.equal(send.disabled, false);
+  assert.equal(input.value, draft);
+  assert.equal(server.sends.length, 0);
+
+  await act(async () => {
+    socket.receive({ type: 'presenceDelta', base: revision, revision: ++revision, remove: [PEER], upsert: [] });
+  });
+  assert.equal(lock.disabled, true);
+  assert.equal(send.disabled, true);
+  assert.equal(input.value, draft);
+  assert.equal(document.querySelector('.chat-compose-hint')?.textContent, translations.chat.privateOffline);
+
+  await webConnections(0);
+  await act(async () => lock.click());
+  assert.equal(lock.getAttribute('aria-pressed'), 'false');
+  assert.equal(lock.disabled, true);
+  assert.equal(send.disabled, false);
+  await submit();
+  assert.equal(server.sends.length, 1);
+  assert.equal(input.value, '');
+  assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  assert.equal(send.disabled, true);
 });
 
 test('new sends preserve older failed messages and their recoverable text', async () => {

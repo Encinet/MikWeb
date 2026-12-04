@@ -244,11 +244,11 @@ export function ChatWorkspace({
       ? players.find((player) => player.playerUuid === selected.targetUuid)
       : null;
   const channelAllowed = selected.channel !== 'staff' || chat.staff;
-  const available = online && channelAllowed && (selected.channel !== 'private' || Boolean(peer));
   const webAvailable = Boolean(peer?.webConnections);
   const game = peer && gameSessionsFor(players, owner, peer.playerUuid);
   const consentKey = game ? [key, game.sender, game.target].join(':') : null;
-  const gameReadable = Boolean(consentKey && gameReadableFor === consentKey);
+  const gameCopy = game && gameReadableFor === consentKey ? game : undefined;
+  const available = online && channelAllowed && (isChannel || webAvailable || Boolean(gameCopy));
   useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
   const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
     chat.serverHistory[selected.channel],
@@ -267,6 +267,9 @@ export function ChatWorkspace({
     presenceStatus,
     staff: chat.staff,
   });
+  const composeHint = gameCopy
+    ? 'privateGameVisible'
+    : game && !webAvailable ? 'privateGameOnly' : feedback.composeHint;
   const historyWindow = useChatHistoryWindow({
     owner,
     conversation: key,
@@ -335,7 +338,7 @@ export function ChatWorkspace({
       restored && restored.text === draft && destinationKey(restored.destination) === key
         ? restored.requestId
         : undefined;
-    if (available && chat.send(selected, draft, retryId, gameReadable && game ? game : undefined)) {
+    if (available && chat.send(selected, draft, retryId, gameCopy)) {
       restoredSend.current = null;
       setGameReadableFor(null);
       historyWindow.latest();
@@ -612,21 +615,18 @@ export function ChatWorkspace({
           draft={draft}
           inputRef={input}
           available={available}
-          hint={peer && !webAvailable && !gameReadable
-            ? t('privateGameOnly')
-            : feedback.composeHint ? t(feedback.composeHint) : null}
+          hint={composeHint ? t(composeHint) : null}
           error={feedback.error ? errorText(feedback.error) : null}
           connection={chat.connection}
           connectionMessage={connectionMessage}
           peers={mentionPlayers}
           history={inputHistory}
           privacy={
-            peer
+            selected.channel === 'private'
               ? {
-                  webAvailable,
-                  gameReadable,
-                  onToggleGameCopy: consentKey
-                    ? () => setGameReadableFor(gameReadable ? null : consentKey)
+                  gameReadable: Boolean(gameCopy),
+                  onToggle: consentKey && (!gameCopy || webAvailable)
+                    ? () => setGameReadableFor(gameCopy ? null : consentKey)
                     : undefined,
                 }
               : undefined

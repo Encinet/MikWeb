@@ -38,7 +38,7 @@ export function ChatComposer({
   connectionMessage: string | null;
   peers: ChatPeer[];
   history: ChatInputHistoryEntry[];
-  privacy?: { webAvailable: boolean; gameReadable: boolean; onToggleGameCopy?: () => void };
+  privacy?: { gameReadable: boolean; onToggle?: () => void };
   onRetry: () => void;
   onChange: (value: string) => void;
   onSend: () => void;
@@ -48,21 +48,18 @@ export function ChatComposer({
   const hintId = useId();
   const length = [...draft].length;
   const overLimit = length > CHAT_MESSAGE_MAX_LENGTH;
-  const privateDeliveryAvailable = !privacy || privacy.webAvailable || privacy.gameReadable;
-  const canSend = available && privateDeliveryAvailable && Boolean(draft.trim()) && !overLimit;
   const connected = connection.status === 'online';
+  const canSend = connected && available && Boolean(draft.trim()) && !overLimit;
   const limited = connection.error === 'rate_limited';
   const status = t(chatConnectionLabel(connection));
   const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
   const Icon = connected ? Send : limited ? Clock3 : RotateCw;
   const gameReadable = privacy?.gameReadable ?? false;
-  const gameOnly = privacy?.webAvailable === false;
-  const PrivacyIcon = gameReadable || gameOnly ? LockKeyholeOpen : LockKeyhole;
-  const privacyStatus = privacy
-    ? t(gameReadable ? 'privateGameVisible' : gameOnly ? 'privateGameOnly' : 'privateEncrypted')
-    : undefined;
+  const PrivacyIcon = gameReadable ? LockKeyholeOpen : LockKeyhole;
+  const visibleHint = connected ? hint : null;
+  const describedBy = visibleHint || !connected ? hintId : undefined;
   const placeholder = connected
-    ? (hint ?? t('composePlaceholder', { channel: title }))
+    ? t('composePlaceholder', { channel: title })
     : t('messagePlaceholder');
   const actionError = error ?? (connection.status === 'error' ? connectionMessage : null);
   return (
@@ -77,9 +74,6 @@ export function ChatComposer({
         <label htmlFor={composeId} className="sr-only">
           {t('composeLabel', { channel: title })}
         </label>
-        <span id={hintId} className="sr-only" role="status">
-          {connected ? (hint ?? status) : (connectionMessage ?? status)}
-        </span>
         <ChatMentionInput
           inputRef={inputRef}
           id={composeId}
@@ -88,7 +82,7 @@ export function ChatComposer({
           enabled={available}
           peers={peers}
           history={history}
-          describedBy={hint || !connected ? hintId : undefined}
+          describedBy={describedBy}
           placeholder={placeholder}
         />
         {length > CHAT_MESSAGE_MAX_LENGTH * 0.8 ? (
@@ -100,32 +94,25 @@ export function ChatComposer({
           </span>
         ) : null}
         <div className="chat-compose-actions">
-          {privacy?.onToggleGameCopy ? (
+          {privacy ? (
             <button
               type="button"
               className="chat-icon-button chat-compose-privacy"
-              aria-label={t('privateGameCopy')}
-              aria-pressed={gameReadable}
-              title={privacyStatus}
-              onClick={privacy.onToggleGameCopy}
+              aria-label={t('privateEncryption')}
+              aria-pressed={!gameReadable}
+              aria-describedby={describedBy}
+              title={visibleHint ?? (connected ? t('privateEncrypted') : status)}
+              disabled={!connected || !privacy.onToggle}
+              onClick={privacy.onToggle}
             >
               <PrivacyIcon size={18} aria-hidden="true" />
             </button>
-          ) : privacy ? (
-            <span
-              className="chat-icon-button chat-compose-privacy"
-              role="img"
-              aria-label={privacyStatus}
-              title={privacyStatus}
-            >
-              <PrivacyIcon size={18} aria-hidden="true" />
-            </span>
           ) : null}
           <button
             className={connected ? 'chat-send' : 'chat-send chat-connection-action'}
             type={connected ? 'submit' : 'button'}
             aria-label={action}
-            aria-describedby={connected ? undefined : hintId}
+            aria-describedby={describedBy}
             title={connectionMessage ?? hint ?? action}
             disabled={connected ? !canSend : limited}
             onClick={
@@ -143,6 +130,9 @@ export function ChatComposer({
           </button>
         </div>
       </form>
+      <p id={hintId} className={visibleHint ? 'chat-compose-hint' : 'sr-only'} role="status">
+        {connected ? visibleHint : (connectionMessage ?? status)}
+      </p>
       {actionError ? (
         <p className="chat-compose-error" role="alert">
           {actionError}
