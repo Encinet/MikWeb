@@ -5,13 +5,7 @@ html[data-fullscreen-page="chat"] body {
   scrollbar-gutter: auto;
 }
 html[data-fullscreen-page="chat"] body
-  :is(
-    .project-navbar-shell,
-    .site-footer,
-    .site-background,
-    .print-site-header,
-    .print-site-footer
-  ) {
+  :is(.site-background, .print-site-header, .print-site-footer) {
   display: none;
 }
 
@@ -304,12 +298,12 @@ html[data-fullscreen-page="chat"] body
   color: var(--theme-text-muted-strong);
   font-size: 0.8rem;
 }
-.chat-icon-button:not(:disabled):hover,
+button.chat-icon-button:not(:disabled):hover,
 .chat-icon-button[aria-expanded="true"] {
   background: var(--theme-surface-hover);
   color: var(--theme-text-heading);
 }
-.chat-icon-button:not(:disabled):active {
+button.chat-icon-button:not(:disabled):active {
   background: var(--theme-surface-code);
 }
 .chat-icon-button > svg {
@@ -750,6 +744,23 @@ html[data-fullscreen-page="chat"] body
 }
 .chat-compose > input::placeholder {
   color: var(--theme-text-muted-strong);
+}
+.chat-compose-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+.chat-icon-button.chat-compose-privacy {
+  padding: 0;
+}
+.chat-compose-privacy[aria-pressed="true"] {
+  color: var(--theme-accent-amber-strong);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.chat-compose-privacy[aria-pressed="true"]:not(:disabled):is(:hover, :active) {
+  color: var(--theme-accent-amber-strong);
+  background: color-mix(in srgb, currentColor 17%, transparent);
 }
 .chat-send {
   width: 44px;

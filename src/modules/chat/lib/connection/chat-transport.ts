@@ -1,9 +1,10 @@
-import type { RecipientContext, SenderContext } from '@hpke/core';
+import type { SenderContext } from '@hpke/core';
 
 import { CHAT_PROTOCOL_VERSION, CHAT_TRANSPORT_URL } from '@/shared/config/service-config';
 import { combineAbortSignals } from '@/shared/lib/combine-abort-signals';
 import { createDeferred } from '@/shared/lib/deferred';
 import { isRecord } from '@/shared/lib/is-record';
+import { loadChatPqc } from '../../wasm/chat-pqc';
 import {
   compressChatRequest,
   COMPRESSED_APPLICATION_RECORD_TYPE,
@@ -12,25 +13,26 @@ import {
   MAX_CHAT_REQUEST_BYTES,
   supportsChatDecompression,
 } from './chat-compression';
+import type { ChatAdmissionResult, ChatDenial } from './chat-authorization';
 import type { ChatHistoryQuery } from './chat-history-requests';
-import { beginChatKeys, chatIdentity, CHAT_TAG_BYTES } from './chat-keys';
+import type { beginChatKeys } from './chat-keys';
+import { chatIdentity, chatOpening, CHAT_TAG_BYTES } from './chat-opening';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const HISTORY = 2;
 const HISTORY_DONE = 4;
 const HISTORY_ABORT = 5;
-const MAX_HELLO_BYTES = 8 * 1024;
 const MAX_RECORDS = 16_384;
 const MAX_PENDING_BYTES = 32 * 1024;
 
 export type ChatLiveRequest =
+  | import('./chat-private').PrivateRequest
   | {
       type: 'send';
       requestId: string;
       text: string;
-      channel: ChatHistoryQuery['channel'];
-      targetUuid?: string;
+      channel: 'public' | 'staff';
     }
   | { type: 'receipts'; requestIds: string[] };
 
@@ -42,7 +44,7 @@ export type ChatHistoryRequest =
     }
   | ({ type: 'history'; requestId: string } & ChatHistoryQuery);
 
-export type ChatTransportFailure = 'network' | 'protocol';
+export type ChatTransportFailure = 'network' | 'protocol' | ChatDenial;
 
 type HistoryExchange = {
   signal: AbortSignal;
@@ -60,16 +62,17 @@ export class ChatTransport {
   onclose: (() => void) | null = null;
   onerror: ((failure: ChatTransportFailure) => void) | null = null;
   readyState: 'connecting' | 'open' | 'closed' = 'connecting';
-  authorizationKey = '';
+  channelBinding = '';
 
-  private readonly socket: WebSocket;
+  private socket?: WebSocket;
   private readonly identity: Uint8Array<ArrayBuffer>;
   private readonly deflate = supportsChatDecompression();
   private readonly lifetime = new AbortController();
   private readonly exchanges = new Map<number, HistoryExchange>();
   private exchangeId = 0;
   private finishKeys?: Awaited<ReturnType<typeof beginChatKeys>>['finish'];
-  private incoming?: RecipientContext;
+  private startKeys?: (hello: ArrayBuffer) => ReturnType<typeof beginChatKeys>;
+  private incoming?: { open(data: ArrayBuffer): Promise<ArrayBuffer> };
   private outgoing?: SenderContext;
   private reading = Promise.resolve();
   private writing = Promise.resolve();
@@ -80,31 +83,54 @@ export class ChatTransport {
   private queuedBytes = 0;
   private authorized = false;
 
-  constructor(identity = process.env.NEXT_PUBLIC_WEB_CHAT_PUBLIC_KEY ?? '') {
-    if (typeof WebSocket === 'undefined' || !globalThis.crypto?.subtle) throw new UnsupportedChatTransport();
+  constructor(admit: (signal: AbortSignal) => Promise<ChatAdmissionResult>, identity = process.env.NEXT_PUBLIC_WEB_CHAT_PUBLIC_KEY ?? '') {
+    if (
+      typeof WebSocket === 'undefined' || !globalThis.crypto?.subtle ||
+      typeof globalThis.WebAssembly?.instantiateStreaming !== 'function'
+    ) throw new UnsupportedChatTransport();
     try {
       this.identity = chatIdentity(identity);
     } catch {
       throw new UnconfiguredChatTransport();
     }
-    this.socket = new WebSocket(CHAT_TRANSPORT_URL, CHAT_PROTOCOL_VERSION);
-    this.socket.binaryType = 'arraybuffer';
-    this.socket.onmessage = (event: MessageEvent<unknown>) => this.queue(event.data);
-    this.socket.onerror = () => this.fail('network');
-    this.socket.onclose = () => {
+    void this.connect(admit).catch(() => this.fail('network'));
+  }
+
+  private async connect(admit: (signal: AbortSignal) => Promise<ChatAdmissionResult>) {
+    // Load PQC only in the socket owner, before the single-use ticket starts expiring.
+    const [{ beginChatKeys }, pqc] = await Promise.all([import('./chat-keys'), loadChatPqc()]);
+    if (this.lifetime.signal.aborted) return;
+    const result = await admit(this.lifetime.signal);
+    if (this.lifetime.signal.aborted) return;
+    if (!result.ok) return this.fail(result);
+    const opening = chatOpening(result.ticket);
+    const socket = new WebSocket(CHAT_TRANSPORT_URL, CHAT_PROTOCOL_VERSION);
+    this.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => {
+      if (socket.protocol !== CHAT_PROTOCOL_VERSION) return this.fail('protocol');
+      try {
+        this.startKeys = (hello) => beginChatKeys(pqc, hello, opening, this.identity, this.deflate, this.lifetime.signal);
+        socket.send(opening);
+      } catch {
+        this.fail('network');
+      }
+    };
+    socket.onmessage = (event: MessageEvent<unknown>) => this.queue(event.data);
+    socket.onerror = () => this.fail('network');
+    socket.onclose = () => {
       // A terminal authorization record can already be queued for asynchronous decryption.
       void this.reading.then(() => this.close());
     };
   }
 
   get bufferedAmount() {
-    return this.socket.bufferedAmount + this.pendingBytes;
+    return (this.socket?.bufferedAmount ?? 0) + this.pendingBytes;
   }
 
   private queue(data: unknown) {
     if (this.lifetime.signal.aborted) return;
-    const size = typeof data === 'string' ? data.length * 3
-      : data instanceof ArrayBuffer ? data.byteLength : Infinity;
+    const size = data instanceof ArrayBuffer ? data.byteLength : Infinity;
     if (size > MAX_CHAT_BYTES + 5 + CHAT_TAG_BYTES || this.queued >= 32 || this.queuedBytes + size > 1024 * 1024) {
       this.fail('protocol');
       return;
@@ -129,28 +155,21 @@ export class ChatTransport {
 
   private async receive(data: unknown, release: () => void): Promise<boolean> {
     const signal = this.lifetime.signal;
-    if (!this.outgoing) {
-      if (
-        typeof data !== 'string' ||
-        data.length > MAX_HELLO_BYTES ||
-        this.socket.protocol !== CHAT_PROTOCOL_VERSION
-      )
-        throw new Error('invalid_chat_hello');
-      const hello: unknown = JSON.parse(data);
-      if (!isRecord(hello)) throw new Error('invalid_chat_hello');
-      const keys = await beginChatKeys(hello, this.identity, this.deflate, signal);
+    if (!(data instanceof ArrayBuffer)) throw new Error('encrypted_chat_required');
+    if (this.startKeys && this.socket) {
+      const keys = await this.startKeys(data);
+      this.startKeys = undefined;
       this.socket.send(keys.reply);
-      this.outgoing = keys.outgoing;
       this.finishKeys = keys.finish;
       return false;
     }
-    if (!(data instanceof ArrayBuffer)) throw new Error('encrypted_chat_required');
     if (this.finishKeys) {
-      const { incoming, connectionId, authorizationKey } = await this.finishKeys(data);
+      const { incoming, outgoing, connectionId, channelBinding } = await this.finishKeys(data);
       signal.throwIfAborted();
       this.finishKeys = undefined;
       this.incoming = incoming;
-      this.authorizationKey = authorizationKey;
+      this.outgoing = outgoing;
+      this.channelBinding = channelBinding;
       this.readyState = 'open';
       this.onmessage?.({ type: 'hello', connectionId });
       return false;
@@ -225,7 +244,12 @@ export class ChatTransport {
 
   private encode(request: ChatLiveRequest | ChatHistoryRequest) {
     const bytes = encoder.encode(JSON.stringify(request));
-    if (!this.authorized || this.readyState !== 'open' || bytes.length > MAX_CHAT_REQUEST_BYTES) {
+    const largePrivateRequest =
+      request.type === 'privateRegister' ||
+      request.type === 'privatePrekey' ||
+      request.type === 'privateSend';
+    const limit = largePrivateRequest ? MAX_PENDING_BYTES - 32 : MAX_CHAT_REQUEST_BYTES;
+    if (!this.authorized || this.readyState !== 'open' || bytes.length > limit) {
       bytes.fill(0);
       throw new Error('chat_not_writable');
     }
@@ -240,7 +264,8 @@ export class ChatTransport {
     compress = false,
   ): void {
     const total = bytes.length + (id === undefined ? 1 : 5) + CHAT_TAG_BYTES;
-    if (this.bufferedAmount + total > MAX_PENDING_BYTES || !this.outgoing) {
+    const socket = this.socket;
+    if (this.bufferedAmount + total > MAX_PENDING_BYTES || !this.outgoing || !socket) {
       bytes.fill(0);
       throw new Error('chat_not_writable');
     }
@@ -262,7 +287,7 @@ export class ChatTransport {
         const encrypted = await outgoing.seal(clear);
         signal.throwIfAborted();
         this.sent++;
-        this.socket.send(encrypted);
+        socket.send(encrypted);
       } finally {
         clear.fill(0);
         compressed?.fill(0);
@@ -320,9 +345,16 @@ export class ChatTransport {
     this.finishKeys = undefined;
     this.incoming = undefined;
     this.outgoing = undefined;
-    this.authorizationKey = '';
-    this.socket.onmessage = null;
-    this.socket.close();
+    this.channelBinding = '';
+    this.startKeys = undefined;
+    if (this.socket) {
+      this.socket.onopen = null;
+      this.socket.onmessage = null;
+      this.socket.onerror = null;
+      this.socket.onclose = null;
+      this.socket.close();
+      this.socket = undefined;
+    }
     this.onclose?.();
   }
 }

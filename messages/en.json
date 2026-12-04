@@ -551,7 +551,7 @@
     "privateOffline": "This player is offline. Messages cannot be sent.",
     "saveLocally": "Save local history",
     "clearHistory": "Clear All Local History",
-    "clearConfirm": "Clear local messages, drafts, and conversations? Records beyond the server’s 7-day retention cannot be recovered.",
+    "clearConfirm": "Clear local messages, drafts, and conversations? Deleted private messages cannot be restored from the server. Public and staff history is kept for 7 days.",
     "serverHistoryNote": "Keep messages until cleared, signed out, or switched to another account.",
     "storageFailed": "Messages or drafts could not be saved locally and may be lost when this page closes.",
     "restoreDraft": "Restore draft",
@@ -584,11 +584,12 @@
       "accepted": "Sent",
       "unknown": "Delivery unconfirmed",
       "unknownHint": "Check the conversation before sending again.",
-      "failed": "Send failed"
+      "failed": "Send failed",
+      "forwarded": "Forwarded"
     },
     "errors": {
       "default": "Chat is unavailable. Please try again later.",
-      "websocket_required": "This browser needs secure WebSocket and Web Crypto support for chat.",
+      "websocket_required": "Chat requires a browser that supports secure WebSocket, Web Crypto and WebAssembly.",
       "chat_key_unconfigured": "The chat encryption key is missing or invalid.",
       "connection_failed": "Chat connection failed.",
       "chat_unavailable": "Chat is temporarily unavailable.",
@@ -596,6 +597,7 @@
       "chat_busy": "Chat is busy. Please try again shortly.",
       "invalid_response": "Chat verification failed. Try reconnecting.",
       "invalid_message": "Send a single line of text, up to 256 characters.",
+      "private_web_offline": "The other player must have web chat open to receive encrypted messages.",
       "recipient_unavailable": "This player is offline or cannot receive private messages.",
       "staff_required": "You do not currently have staff chat permission.",
       "rate_limited": "You are sending too quickly. Please wait.",
@@ -610,7 +612,10 @@
       "authorization_timeout": "Chat authorization timed out. Please retry.",
       "connection_timeout": "The connection stopped responding.",
       "unauthenticated": "Sign in first.",
-      "chat_capacity": "Web chat is at capacity. Please try again later."
+      "chat_capacity": "Web chat is at capacity. Please try again later.",
+      "private_required": "Use end-to-end encryption for web-only private messages.",
+      "private_keys_changed": "The encryption key changed. Send the message again.",
+      "private_key_unverified": "The web session key could not be verified. Secure delivery failed."
     },
     "staffUnavailable": "You no longer have access to staff chat. Choose another channel.",
     "settings": "Chat Settings",
@@ -662,13 +667,45 @@
     "confirmClear": "Clear All History",
     "description": "Chat with players in Minecraft and on the web.",
     "notifications": {
-      "label": "Private messages and mentions",
+      "encryptedBody": "New end-to-end encrypted private message",
+      "label": "System notifications",
+      "whileOpen": "Keep a chat tab open to receive notifications.",
       "unsupported": "Notifications are unavailable in this browser",
       "denied": "Notifications are blocked by your browser",
       "error": "Could not enable notifications. Try again.",
-      "mentionTitle": "{name} mentioned you in {channel}"
+      "newMessage": "New message",
+      "channelTitle": "{name} · {channel}",
+      "mentionTitle": "{name} mentioned you in {channel}",
+      "scopeLabel": "Notify me about",
+      "scope": {
+        "private": "Private messages",
+        "mentions": "Channel mentions",
+        "public": "Other public messages",
+        "staff": "Other staff messages"
+      },
+      "whenLabel": "When to notify",
+      "when": {
+        "away": "Away from the conversation",
+        "background": "Only when chat is in the background"
+      },
+      "previewLabel": "Notification preview",
+      "preview": {
+        "hidden": "New message only",
+        "sender": "Show sender",
+        "message": "Show sender and message"
+      },
+      "silent": "Silent notifications",
+      "pauseLabel": "Pause notifications",
+      "pausedUntil": "Paused until {time}",
+      "pause": {
+        "15": "15 minutes",
+        "60": "1 hour",
+        "480": "8 hours"
+      },
+      "resume": "Resume notifications",
+      "saveFailed": "Could not save notification preferences."
     },
-    "disableHistoryConfirm": "Turn off saving and clear local messages, drafts, and conversations? Records beyond the server’s 7-day retention cannot be recovered.",
+    "disableHistoryConfirm": "Turn off saving and clear local messages, drafts, and conversations? Deleted private messages cannot be restored from the server. Public and staff history is kept for 7 days.",
     "messagePlaceholder": "Message…",
     "composePlaceholder": "Message {channel}…",
     "navigationUnread": "Channels and conversations, {count, plural, one {# unread message} other {# unread messages}}",
@@ -692,6 +729,19 @@
       "copySelection": "Copy selected text",
       "mention": "Mention player",
       "private": "Start private chat"
+    },
+    "translation": {
+      "translate": "Translate",
+      "hide": "Hide translation",
+      "cancel": "Cancel translation",
+      "continue": "Continue translation",
+      "result": "Translation",
+      "working": "Translating…",
+      "downloading": "Downloading language model ({progress}%)",
+      "sourceLanguage": "Original language",
+      "unavailable": "Translation is unavailable for this message.",
+      "unchanged": "No translation needed.",
+      "failed": "Couldn’t translate the message."
     },
     "activity": {
       "count": "{count, plural, one {# player event} other {# player events}}",
@@ -757,7 +807,7 @@
       "statisticsFailed": "Statistics are unavailable.",
       "matching": "{count, plural, one {# match} other {# matches}}",
       "clearSelected": "Clear Local Messages",
-      "confirm": "Clear {count, plural, one {# message} other {# messages}} in {scope} dated {date} or earlier? Records beyond the server’s 7-day retention cannot be recovered.",
+      "confirm": "Clear {count, plural, one {# message} other {# messages}} in {scope} dated {date} or earlier? Deleted private messages cannot be restored from the server. Public and staff history is kept for 7 days.",
       "confirmAction": "Clear Messages",
       "confirmDisable": "Turn Off & Clear",
       "clearing": "Clearing…",
@@ -832,7 +882,12 @@
       "display": "Appearance",
       "notifications": "Notifications",
       "history": "Local History"
-    }
+    },
+    "saveEncrypted": "Save future encrypted messages and private drafts as plain text on this device",
+    "privateGameCopy": "Show this message in game",
+    "privateGameOnly": "This player is only online in game. Select the lock to show this message in game.",
+    "privateGameVisible": "Standard private message, readable in game",
+    "privateEncrypted": "End-to-end encrypted. Only a notice appears in game."
   },
   "pcl2": {
     "title": "PCL2 Homepage",

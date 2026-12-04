@@ -68,6 +68,7 @@ test('account access distinguishes failed verification from sign-out and preserv
       authenticated: true,
       isLoading: true,
       account: {
+        chatScope: 'a'.repeat(64),
         playerUuid: OWNER,
         currentName: 'Player',
         role: 'member',

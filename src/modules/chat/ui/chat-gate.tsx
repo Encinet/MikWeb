@@ -1,9 +1,10 @@
 'use client';
 
 import { MessageCircle, ShieldAlert } from 'lucide-react';
-import Image from 'next/image';
 import { useTranslations } from 'next-intl';
+import Image from 'next/image';
 import type { ReactNode } from 'react';
+
 import { SITE_LOGO_PATH, SITE_SHORT_NAME } from '@/shared/config/site-config';
 import { Link } from '@/shared/i18n/navigation';
 import { ProgressRing } from '@/shared/ui/feedback/loading-state';
@@ -21,7 +22,7 @@ export function ChatGate({ state, message, children }: ChatGateProps) {
 
   return (
     <section className="chat-workspace chat-gate" aria-label={t('title')}>
-      <Link href="/" className="chat-back" aria-label={t('backHome')}>
+      <Link href="/" prefetch={false} className="chat-back" aria-label={t('backHome')}>
         <Image src={SITE_LOGO_PATH} alt="" width={32} height={32} />
         <span>{SITE_SHORT_NAME}</span>
       </Link>

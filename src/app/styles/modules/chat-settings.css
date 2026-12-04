@@ -92,6 +92,56 @@
 .chat-settings-heading h3 {
   font-size: 1.125rem;
 }
+.chat-notification-settings {
+  display: grid;
+  gap: 0.85rem;
+}
+.chat-notification-options {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.chat-notification-options legend {
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.chat-notification-scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0 1rem;
+}
+.chat-notification-scopes > div,
+.chat-notification-silent {
+  display: flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+.chat-notification-silent {
+  border-block: 1px solid var(--chat-line);
+}
+.chat-notification-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.85rem;
+  margin-block-start: 0.2rem;
+}
+.chat-notification-choices label {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.chat-notification-choices input {
+  accent-color: var(--theme-accent-strong);
+}
 .chat-history-settings :is(p, small),
 .chat-history-export p,
 .chat-settings-heading p {

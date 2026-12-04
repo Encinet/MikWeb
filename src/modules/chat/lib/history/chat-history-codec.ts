@@ -15,6 +15,7 @@ interface MessageOptions {
   n?: string;
   r?: string | null;
   m?: true;
+  x?: true;
   u?: true;
   s?: [string, string];
 }
@@ -67,6 +68,7 @@ export function encodeMessageData(message: ChatMessage): StoredMessageData {
   let body: MessageBody;
   if (message.kind === 'user') {
     if (message.requestId !== undefined) options.r = message.requestId;
+    if (message.encrypted) options.x = true;
     if (message.mentioned) options.m = true;
     const source: StoredSource =
       message.source.kind === 'game'
@@ -132,6 +134,7 @@ export function decodeMessageData(value: unknown): ChatMessage | null {
         kind: 'user',
         sender: decodeSender(body[2]),
         source: decodeSource(body[4]),
+        ...(options.x === true && {encrypted:true}),
         mentioned: options.m ?? false,
         ...(options.r !== undefined ? { requestId: options.r } : {}),
       }

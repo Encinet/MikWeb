@@ -23,7 +23,7 @@ import { focusChatConversation } from '@/modules/chat/lib/chat-conversation-focu
 import { keepChatWorkspace } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
-import { destinationKey } from '@/modules/chat/model/chat-destination';
+import { destinationKey, gameSessionsFor } from '@/modules/chat/model/chat-destination';
 import { chatConnectionLabel, chatWorkspaceFeedback } from '@/modules/chat/model/chat-feedback';
 import { chatInputHistory } from '@/modules/chat/model/chat-input-history';
 import type { ChatPresenceStatus } from '@/modules/chat/model/chat-presence';
@@ -92,6 +92,7 @@ export function ChatWorkspace({
   } = useChatWorkspace(chat.historyLease, chat.staff);
   const preferences = workspace.preferences;
   const [selected, setSelected] = useState<ChatDestination>({ channel: 'public' });
+  const [gameReadableFor, setGameReadableFor] = useState<string | null>(null);
   const [playerQuery, setPlayerQuery] = useState('');
   const [jump, setJump] = useState<ChatMessageJump | null>(null);
   const jumpSequence = useRef(0);
@@ -244,11 +245,16 @@ export function ChatWorkspace({
       : null;
   const channelAllowed = selected.channel !== 'staff' || chat.staff;
   const available = online && channelAllowed && (selected.channel !== 'private' || Boolean(peer));
-  const conversationSync = historySyncStatus(
+  const webAvailable = Boolean(peer?.webConnections);
+  const game = peer && gameSessionsFor(players, owner, peer.playerUuid);
+  const consentKey = game ? [key, game.sender, game.target].join(':') : null;
+  const gameReadable = Boolean(consentKey && gameReadableFor === consentKey);
+  useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
+  const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
     chat.serverHistory[selected.channel],
     online && channelAllowed,
   );
-  const conversationArchiveRevision = chat.serverHistory[selected.channel]?.revision ?? 0;
+  const conversationArchiveRevision = selected.channel === 'private' ? 0 : chat.serverHistory[selected.channel]?.revision ?? 0;
   const title =
     selected.channel === 'private'
       ? (peer?.name ?? selected.name)
@@ -329,8 +335,9 @@ export function ChatWorkspace({
       restored && restored.text === draft && destinationKey(restored.destination) === key
         ? restored.requestId
         : undefined;
-    if (available && chat.send(selected, draft, retryId)) {
+    if (available && chat.send(selected, draft, retryId, gameReadable && game ? game : undefined)) {
       restoredSend.current = null;
+      setGameReadableFor(null);
       historyWindow.latest();
       setJump({ conversation: key, messageId: null, sequence: ++jumpSequence.current });
       changeDraft('');
@@ -405,7 +412,7 @@ export function ChatWorkspace({
   const RoomIcon =
     selected.channel === 'public' ? Hash : selected.channel === 'staff' ? Shield : MessageCircle;
   const brand = (
-    <Link href="/" className="chat-brand" aria-label={t('backHome')}>
+    <Link href="/" prefetch={false} className="chat-brand" aria-label={t('backHome')}>
       <Image src={SITE_LOGO_PATH} alt="" width={36} height={36} />
       <span>{SITE_SHORT_NAME}</span>
     </Link>
@@ -492,13 +499,15 @@ export function ChatWorkspace({
                   </div>
                 ) : null}
               </div>
-              <ChatHistoryStatus
-                history={chat.serverHistory}
-                online={online}
-                staff={chat.staff}
-                message={connectionMessage}
-                onRetry={chat.retryServerHistory}
-              />
+              {isChannel ? (
+                <ChatHistoryStatus
+                  history={chat.serverHistory}
+                  online={online}
+                  staff={chat.staff}
+                  message={connectionMessage}
+                  onRetry={chat.retryServerHistory}
+                />
+              ) : null}
             </div>
           </div>
           <div className="chat-room-actions">
@@ -603,12 +612,25 @@ export function ChatWorkspace({
           draft={draft}
           inputRef={input}
           available={available}
-          hint={feedback.composeHint ? t(feedback.composeHint) : null}
+          hint={peer && !webAvailable && !gameReadable
+            ? t('privateGameOnly')
+            : feedback.composeHint ? t(feedback.composeHint) : null}
           error={feedback.error ? errorText(feedback.error) : null}
           connection={chat.connection}
           connectionMessage={connectionMessage}
           peers={mentionPlayers}
           history={inputHistory}
+          privacy={
+            peer
+              ? {
+                  webAvailable,
+                  gameReadable,
+                  onToggleGameCopy: consentKey
+                    ? () => setGameReadableFor(gameReadable ? null : consentKey)
+                    : undefined,
+                }
+              : undefined
+          }
           onRetry={chat.retry}
           onChange={changeDraft}
           onSend={send}

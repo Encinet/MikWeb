@@ -18,7 +18,7 @@ export function ChatDeliveryFeedback({
   const t = useTranslations('chat');
   const problem = message.status === 'failed' || message.status === 'unknown';
   const errorKey = message.error ? `errors.${message.error}` : null;
-  const label = t(`delivery.${message.status}`);
+  const label = t(message.status === 'accepted' && message.destination.channel === 'private' ? 'delivery.forwarded' : `delivery.${message.status}`);
   const detail = errorKey
     ? t(hasTranslationKey(t, errorKey) ? errorKey : 'errors.default')
     : message.status === 'unknown'

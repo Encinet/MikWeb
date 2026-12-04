@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+
 import {
   getRewrittenUrl,
   unstable_getResponseFromNextConfig,
 } from 'next/experimental/testing/server';
+
 import { SESSION_COOKIE_NAME } from '@/modules/auth/model/auth-cookies';
 import { LOCALE_COOKIE_NAME } from '@/shared/i18n/routing';
+
 import nextConfig from '../../next.config';
 
 test('unmatched non-locale paths fall through to the global 404 before locale routing', async () => {
@@ -51,7 +54,7 @@ test('locale pages and infrastructure routes keep their existing routing', async
   }
 });
 
-test('session checks without a session cookie use the static guest response without caching', async () => {
+test('browser session reads go directly to MikData with a cookie and to the static guest response without one', async () => {
   const url = 'https://example.test/api/auth/me';
   const guest = await unstable_getResponseFromNextConfig({
     url,
@@ -66,7 +69,7 @@ test('session checks without a session cookie use the static guest response with
     nextConfig,
     cookies: { [SESSION_COOKIE_NAME]: 'unverified-session' },
   });
-  assert.equal(getRewrittenUrl(withSession), null);
+  assert.equal(getRewrittenUrl(withSession), 'https://data.mcmik.top/auth/session');
   assert.equal(withSession.headers.get('cache-control'), 'private, no-store');
 });
 
@@ -82,17 +85,12 @@ test('MCP routing sets the protocol CORS headers without running Proxy', async (
   assert.equal(headers.get('access-control-max-age'), '86400');
 });
 
-test('chat admission and signed-in identity go directly to MikData and anonymous chat uses the static response', async () => {
-  for (const [path, signedIn, target] of [
-    ['/api/chat/session', false, 'https://example.test/api/auth/guest.json'],
-    ['/api/chat/session', true, 'https://data.mcmik.top/chat/session'],
-    ['/api/chat/connect', true, 'https://data.mcmik.top/chat/connect'],
-  ] as const) {
-    const response = await unstable_getResponseFromNextConfig({
-      url: 'https://example.test' + path, nextConfig,
-      cookies: signedIn ? { [SESSION_COOKIE_NAME]: 'session' } : {},
-    });
-    assert.equal(getRewrittenUrl(response), target);
-    assert.equal(response.headers.get('cache-control'), 'private, no-store');
-  }
+test('chat admission and authorization use the MikData rewrite', async () => {
+  const response = await unstable_getResponseFromNextConfig({
+    url: 'https://example.test/api/chat/connect',
+    nextConfig,
+    cookies: { [SESSION_COOKIE_NAME]: 'session' },
+  });
+  assert.equal(getRewrittenUrl(response), 'https://data.mcmik.top/chat/connect');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
 });

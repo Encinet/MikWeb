@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ChatServerEvent } from '@/modules/chat/model/chat-protocol';
 import { historyToken } from '@/modules/chat/model/chat-protocol';
-export type HistoryChannel = 'public' | 'staff' | 'private';
+export type HistoryChannel = 'public' | 'staff';
 
 export interface ServerHistoryState {
   attempts?: number;
@@ -17,7 +17,7 @@ export type ServerHistory = Partial<Record<HistoryChannel, ServerHistoryState>>;
 export type HistorySyncStatus = 'checking' | 'syncing' | 'current' | 'failed' | 'paused';
 
 export function historyChannels(staff: boolean): HistoryChannel[] {
-  return staff ? ['public', 'private', 'staff'] : ['public', 'private'];
+  return staff ? ['public', 'staff'] : ['public'];
 }
 
 export function historySyncStatus(
@@ -53,7 +53,6 @@ export function readHistorySyncPositions(value: unknown): HistorySyncPositions {
   const parsed = z
     .object({
       public: positionSchema.optional(),
-      private: positionSchema.optional(),
       staff: positionSchema.optional(),
     })
     .safeParse(value);

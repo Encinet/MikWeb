@@ -18,6 +18,7 @@ import messages from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 const account: AuthAccount = {
+  chatScope: 'a'.repeat(64),
   playerUuid: '00000000-0000-4000-8000-000000000001',
   currentName: 'Builder',
   role: 'member',

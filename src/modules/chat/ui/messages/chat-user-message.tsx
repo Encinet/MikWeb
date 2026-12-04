@@ -1,6 +1,6 @@
 'use client';
 
-import { Gamepad2, Globe } from 'lucide-react';
+import { Gamepad2, Globe, LockKeyhole, LockKeyholeOpen } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { memo, useCallback, useId, useState } from 'react';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
@@ -14,6 +14,8 @@ import type { ChatMessageActionHandlers } from '@/modules/chat/ui/messages/chat-
 import { ChatMessageActions } from '@/modules/chat/ui/messages/chat-message-actions';
 import { ChatMessageContent } from '@/modules/chat/ui/messages/chat-message-content';
 import { ChatMessageTextDialog } from '@/modules/chat/ui/messages/chat-message-text-dialog';
+import { ChatTranslationSource } from '@/modules/chat/ui/messages/chat-translation-source';
+import { useChatMessageTranslation } from '@/modules/chat/ui/messages/use-chat-message-translation';
 import type { useChatReadTracker } from '@/modules/chat/ui/messages/use-chat-read-tracker';
 
 /** A message keeps its DOM identity when grouping changes around it. */
@@ -41,6 +43,9 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
   const t = useTranslations('chat');
   const contentId = useId();
   const [textToSelect, setTextToSelect] = useState<string | null>(null);
+  const { locale, translation, toggleTranslation, translateFrom } = useChatMessageTranslation(
+    message.kind === 'user' ? message.content : null,
+  );
   const attach = useCallback(
     (element: HTMLSpanElement | null) =>
       message.kind === 'user' ? track(element, messageCursor(message)) : undefined,
@@ -50,6 +55,9 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
     message.source.kind === 'social'
       ? message.source.platformName
       : t(`source.${message.source.kind}`);
+  const privacy = message.kind === 'user' && message.channel === 'private'
+    ? {Icon: message.encrypted ? LockKeyhole : LockKeyholeOpen, label: t(message.encrypted ? 'privateEncrypted' : 'privateGameVisible')}
+    : null;
   const SourceIcon = message.source.kind === 'game' ? Gamepad2 : Globe;
   return (
     <>
@@ -92,6 +100,16 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                   onPrivate={onPrivate}
                   onCopied={close}
                   onSelectText={setTextToSelect}
+                  translationLabel={t(
+                    translation?.kind === 'translated'
+                      ? 'translation.hide'
+                      : translation?.kind === 'working' || translation?.kind === 'chooseSource'
+                        ? 'translation.cancel'
+                        : translation?.kind === 'continue'
+                          ? 'translation.continue'
+                          : 'translation.translate',
+                  )}
+                  onTranslate={toggleTranslation}
                 />
               ) : null
             }
@@ -121,6 +139,27 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                   />
                   <span ref={attach} className="chat-read-sentinel" aria-hidden="true" />
                 </p>
+                {privacy ? (
+                  <span title={privacy.label}><privacy.Icon size={12} aria-label={privacy.label} /></span>
+                ) : null}
+                {translation?.kind === 'translated' ? (
+                  <p className="chat-message__translation">
+                    <span className="sr-only">{t('translation.result')} </span>
+                    <span lang={locale} dir="auto">{translation.text}</span>
+                  </p>
+                ) : translation?.kind === 'chooseSource' ? (
+                  <ChatTranslationSource onTranslate={translateFrom} />
+                ) : translation?.kind === 'continue' ? (
+                  <button type="button" className="chat-text-button" onClick={toggleTranslation}>
+                    {t('translation.continue')}
+                  </button>
+                ) : translation ? (
+                  <p className="chat-message__translation">
+                    {translation.kind === 'working' && translation.progress !== undefined
+                      ? t('translation.downloading', { progress: translation.progress })
+                      : t(`translation.${translation.kind}`)}
+                  </p>
+                ) : null}
                 {message.kind === 'pending' ? (
                   <ChatDeliveryFeedback message={message} onRestore={onRestore} />
                 ) : null}

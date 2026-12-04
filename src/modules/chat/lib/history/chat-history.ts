@@ -39,8 +39,8 @@ export interface HistoryLease {
   owner: string | null;
   epoch: string;
   persist: boolean;
-  clearedThrough?: Partial<Record<HistoryChannel, number>>;
-  clearedPlayersThrough?: Record<string, Partial<Record<HistoryChannel, number>>>;
+  clearedThrough?: Partial<Record<ChatMessage['channel'], number>>;
+  clearedPlayersThrough?: Record<string, Partial<Record<ChatMessage['channel'], number>>>;
   workspaceEpoch?: string;
 }
 
@@ -235,6 +235,16 @@ export async function resetHistory(owner: string, persist?: false): Promise<Hist
   return lease;
 }
 
+function storedWorkspace(value: unknown, staff: boolean): ChatWorkspaceState {
+  const workspace = readChatWorkspace(value, staff);
+  if (!workspace.preferences.saveEncrypted) {
+    for (const key of Object.keys(workspace.drafts)) {
+      if (key.startsWith('private:')) delete workspace.drafts[key];
+    }
+  }
+  return workspace;
+}
+
 export async function enableHistory(
   owner: string,
   records: ChatMessage[],
@@ -251,17 +261,17 @@ export async function enableHistory(
         done(null);
         return;
       }
+      const stateWithPreferences = {...previous, workspace: storedWorkspace(workspace ?? previous.workspace, previous.staff)};
       const next = {
-        ...previous,
+        ...stateWithPreferences,
         persist: true,
-        latest: trackLatest(previous, records),
+        latest: trackLatest(stateWithPreferences, records),
         readPositions: new Map(readPositions),
-        workspace: readChatWorkspace(workspace ?? previous.workspace, previous.staff),
       };
       if (!next.staff) next.readPositions.delete('staff');
       writeState(state, next);
       for (const message of records) {
-        if (!historyAllowsMessage(next, message) || !mayReadMessage(message, owner, next.staff))
+        if (!canArchive(next, message) || !historyAllowsMessage(next, message) || !mayReadMessage(message, owner, next.staff))
           continue;
         messages.put(storedMessage(owner, message, historicalIds.has(message.id)));
       }
@@ -273,7 +283,7 @@ export async function enableHistory(
 }
 
 export interface HistoryCleanup {
-  channel: HistoryChannel | 'all';
+  channel: ChatMessage['channel'] | 'all';
   through: number;
   /** An omitted list selects everyone; an empty list is invalid. */
   players?: readonly string[];
@@ -562,6 +572,10 @@ export async function loadHistory(lease: HistoryLease): Promise<ChatHistorySnaps
   });
 }
 
+function canArchive(state: StoredState, message: ChatMessage) {
+  return message.kind !== 'user' || !message.encrypted || state.workspace?.preferences?.saveEncrypted === true;
+}
+
 export async function saveHistory(lease: HistoryLease, message: ChatMessage): Promise<boolean> {
   const owner = lease.owner;
   if (!owner || !lease.persist) return false;
@@ -575,6 +589,7 @@ export async function saveHistory(lease: HistoryLease, message: ChatMessage): Pr
         active?.owner !== owner ||
         active.epoch !== lease.epoch ||
         !active.persist ||
+        !canArchive(active, message) ||
         !historyAllowsMessage(active, message) ||
         !mayReadMessage(message, owner, active.staff)
       )
@@ -617,7 +632,7 @@ export async function saveHistorySync(
       if (!active || active.owner !== owner || active.epoch !== lease.epoch || !active.persist)
         return;
       if (
-        (channel === 'staff' && !active.staff) ||
+        (channel !== 'public' && channel !== 'staff') || (channel === 'staff' && !active.staff) ||
         records.some(
           (message) => message.channel !== channel || !mayReadMessage(message, owner, active.staff),
         )
@@ -734,7 +749,7 @@ export async function loadChatWorkspace(lease: HistoryLease): Promise<ChatWorksp
       const active = readState(request.result);
       done(
         active?.owner === lease.owner && chatWorkspaceEpoch(active) === chatWorkspaceEpoch(lease)
-          ? readChatWorkspace(active.workspace, active.staff)
+          ? storedWorkspace(active.workspace, active.staff)
           : null,
       );
     };
@@ -763,7 +778,7 @@ export async function saveChatWorkspace(
         readChatWorkspace(active.workspace, active.staff),
         mutation,
       );
-      workspace = readChatWorkspace(workspace, active.staff);
+      workspace = storedWorkspace(workspace, active.staff);
       if (!active.persist) workspace = emptyChatWorkspace(workspace.preferences);
       writeState(state, { ...active, workspace });
     };
@@ -853,7 +868,7 @@ function trackLatest(active: StoredState, records: ChatMessage[]) {
     const key = messageConversation(message, active.owner ?? '');
     const previous = latest.get(key);
     if (
-      historyAllowsMessage(active, message) &&
+      canArchive(active, message) && historyAllowsMessage(active, message) &&
       mayReadMessage(message, active.owner ?? '', active.staff) &&
       (!previous || compareCursors(messageCursor(message), messageCursor(previous)) > 0)
     )

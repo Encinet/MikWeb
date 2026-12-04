@@ -24,3 +24,12 @@ export function message(overrides: Partial<ChatUserMessage> = {}): ChatUserMessa
 export function player(uuid: string, name = 'Alex') {
   return { id: uuid, playerUuid: uuid, playerName: name, name };
 }
+
+// Session tests inject only the key exchange boundary. The real WASM exchange is exercised separately.
+export const testPrivateChannel = async (_owner: string, wire: (r: import('@/modules/chat/lib/connection/chat-private').PrivateRequest) => void) => ({
+  connected() {}, forget() {}, receive() { return false; }, close() {},
+  send(id: string, target: string, _name: string, _text: string, game?: import('@/modules/chat/model/chat-destination').ChatGameSessions) {
+    if (!game) throw new Error('Use a real private endpoint for encrypted sends');
+    wire({type:'privateGamePrepare', requestId:id, targetUuid:target, sessions:game});
+  },
+});

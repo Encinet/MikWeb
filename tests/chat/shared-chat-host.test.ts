@@ -15,7 +15,7 @@ import { openChatHistoryDatabase, deleteChatHistoryDatabase } from '@/modules/ch
 import { mayReadMessage } from '@/modules/chat/model/chat-protocol';
 import { message, OWNER, PEER } from './fixtures';
 
-const scope = 'a'.repeat(43);
+const scope = 'a'.repeat(64);
 
 function fixture() {
   const sessions: {
@@ -158,7 +158,7 @@ test('a changed login cannot attach to the old session and demotion clears cache
     changed = tab(host),
     late = tab(host),
     replacement = tab(host);
-  const nextScope = 'b'.repeat(43);
+  const nextScope = 'b'.repeat(64);
   try {
     await initial.command({ type: 'attach', owner: OWNER, scope });
     const refused = changed.next();
@@ -171,7 +171,7 @@ test('a changed login cannot attach to the old session and demotion clears cache
 
     const current = sessions[0];
     const emit = (event: ChatSessionEvent) => current.observer.onEvent(event, () => true);
-    const peer = { playerUuid: PEER, name: 'Peer', game: true, webConnections: 0 };
+    const peer = { playerUuid: PEER, name: 'Peer', gameSession: PEER, webConnections: 0 };
     emit({ type: 'presence', players: [peer], staffPlayers: [PEER] });
     await initial.command({ type: 'read', id: 1, queries: [{ channel: 'staff' }] });
     current.staff = false;

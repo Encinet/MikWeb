@@ -2,7 +2,6 @@ import {
   chatServerEventSchema,
   historyToken,
   mayReadMessage,
-  messageConversation,
   type ChatAccess,
   type ChatServerEvent,
 } from '@/modules/chat/model/chat-protocol';
@@ -12,7 +11,6 @@ import type { ChatHistoryRequest, ChatTransport } from './chat-transport';
 export type ChatHistoryPage = Extract<ChatServerEvent, { type: 'history' }>;
 export interface ChatHistoryQuery {
   channel: ChatHistoryPage['channel'];
-  targetUuid?: string;
   since?: string;
   page?: string;
 }
@@ -68,7 +66,6 @@ export class ChatHistoryRequests {
       ({ query }) =>
         !repeated.has(query.channel) &&
         !query.page &&
-        !query.targetUuid &&
         historyToken.safeParse(query.since).success &&
         (query.channel !== 'staff' || access?.staff),
     );
@@ -79,7 +76,8 @@ export class ChatHistoryRequests {
     let outstanding = [...this.jobs].reduce((total, job) => total + job.reads.length, 0);
     for (const items of batches) {
       let error: string | undefined;
-      if (items.some(({ query }) => query.channel === 'staff' && !access.staff))
+      if (items.some(({ query }) => query.channel !== 'public' && query.channel !== 'staff')) error = 'invalid_request';
+      else if (items.some(({ query }) => query.channel === 'staff' && !access.staff))
         error = 'staff_required';
       else if (outstanding + items.length > 8) error = 'chat_busy';
       if (error) {
@@ -252,9 +250,7 @@ export class ChatHistoryRequests {
           event.messages.some(
             (message) =>
               message.channel !== query.channel ||
-              !mayReadMessage(message, access.owner, access.staff) ||
-              (query.targetUuid &&
-                messageConversation(message, access.owner) !== 'private:' + query.targetUuid),
+              !mayReadMessage(message, access.owner, access.staff),
           )
         ) {
           throw new Error('invalid_response');

@@ -104,6 +104,7 @@ test('rapid edits are saved in order and restored by a fresh hook instance', asy
 
 test('long-idle drafts and closed conversations survive storage reloads and later preference writes', async (context) => {
   const lease = await syncHistoryAccount(OWNER);
+  await saveChatWorkspace(lease, {type: 'preferences', value: {saveEncrypted: true}});
   const savedAt = Date.now();
   const privateKey = `private:${PEER}`;
   await saveChatWorkspace(lease, {
@@ -149,6 +150,7 @@ test('long-idle drafts and closed conversations survive storage reloads and late
 
 test('a failed storage write keeps the new draft visible and retrying preserves the latest edit', async () => {
   const lease = await syncHistoryAccount(OWNER);
+  await saveChatWorkspace(lease, {type: 'preferences', value: {saveEncrypted: true}});
   await saveChatWorkspace(lease, {
     type: 'draft',
     key: 'public',

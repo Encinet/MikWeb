@@ -81,6 +81,10 @@ export function useChatWorkspace(lease: HistoryLease | null, staff: boolean) {
         let value = lease.persist
           ? stored
           : { ...latest.current.value, preferences: stored.preferences };
+        if (lease.persist && !stored.preferences.saveEncrypted) {
+          const localDrafts = Object.entries(latest.current.value.drafts).filter(([key]) => key.startsWith('private:'));
+          value = {...value, drafts: {...stored.drafts, ...Object.fromEntries(localDrafts)}};
+        }
         for (const write of queue.current)
           if (chatWorkspaceEpoch(write.lease) === epoch)
             value = updateChatWorkspace(value, write.mutation);
@@ -148,6 +152,7 @@ export function useChatWorkspace(lease: HistoryLease | null, staff: boolean) {
       revision.current++;
       setSnapshot(next);
       if (!lease || (!lease.persist && mutation.type !== 'preferences')) return;
+      if (mutation.type === 'draft' && mutation.key.startsWith('private:') && !value.preferences.saveEncrypted) return;
       const waiting = queue.current.filter(
         (write) => write !== writing.current && chatWorkspaceEpoch(write.lease) === epoch,
       );

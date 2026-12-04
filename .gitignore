@@ -16,6 +16,7 @@
 
 # production
 /build
+/src/modules/chat/wasm/target/
 
 # misc
 .DS_Store

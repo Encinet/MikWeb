@@ -1,6 +1,6 @@
 'use client';
 
-import { Clock3, RotateCw, Send } from 'lucide-react';
+import { Clock3, LockKeyhole, LockKeyholeOpen, RotateCw, Send } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useId } from 'react';
@@ -23,6 +23,7 @@ export function ChatComposer({
   connectionMessage,
   peers,
   history,
+  privacy,
   onRetry,
   onChange,
   onSend,
@@ -37,6 +38,7 @@ export function ChatComposer({
   connectionMessage: string | null;
   peers: ChatPeer[];
   history: ChatInputHistoryEntry[];
+  privacy?: { webAvailable: boolean; gameReadable: boolean; onToggleGameCopy?: () => void };
   onRetry: () => void;
   onChange: (value: string) => void;
   onSend: () => void;
@@ -46,12 +48,19 @@ export function ChatComposer({
   const hintId = useId();
   const length = [...draft].length;
   const overLimit = length > CHAT_MESSAGE_MAX_LENGTH;
-  const canSend = available && Boolean(draft.trim()) && !overLimit;
+  const privateDeliveryAvailable = !privacy || privacy.webAvailable || privacy.gameReadable;
+  const canSend = available && privateDeliveryAvailable && Boolean(draft.trim()) && !overLimit;
   const connected = connection.status === 'online';
   const limited = connection.error === 'rate_limited';
   const status = t(chatConnectionLabel(connection));
   const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
   const Icon = connected ? Send : limited ? Clock3 : RotateCw;
+  const gameReadable = privacy?.gameReadable ?? false;
+  const gameOnly = privacy?.webAvailable === false;
+  const PrivacyIcon = gameReadable || gameOnly ? LockKeyholeOpen : LockKeyhole;
+  const privacyStatus = privacy
+    ? t(gameReadable ? 'privateGameVisible' : gameOnly ? 'privateGameOnly' : 'privateEncrypted')
+    : undefined;
   const placeholder = connected
     ? (hint ?? t('composePlaceholder', { channel: title }))
     : t('messagePlaceholder');
@@ -90,26 +99,49 @@ export function ChatComposer({
             {length}/{CHAT_MESSAGE_MAX_LENGTH}
           </span>
         ) : null}
-        <button
-          className={connected ? 'chat-send' : 'chat-send chat-connection-action'}
-          type={connected ? 'submit' : 'button'}
-          aria-label={action}
-          aria-describedby={connected ? undefined : hintId}
-          title={connectionMessage ?? hint ?? action}
-          disabled={connected ? !canSend : limited}
-          onClick={
-            !connected && !limited
-              ? (event) => {
-                  // A fast reconnect can turn this control back into a submit button.
-                  event.preventDefault();
-                  onRetry();
-                }
-              : undefined
-          }
-        >
-          <Icon size={connected ? 19 : 16} aria-hidden="true" />
-          {connected ? null : <span>{action}</span>}
-        </button>
+        <div className="chat-compose-actions">
+          {privacy?.onToggleGameCopy ? (
+            <button
+              type="button"
+              className="chat-icon-button chat-compose-privacy"
+              aria-label={t('privateGameCopy')}
+              aria-pressed={gameReadable}
+              title={privacyStatus}
+              onClick={privacy.onToggleGameCopy}
+            >
+              <PrivacyIcon size={18} aria-hidden="true" />
+            </button>
+          ) : privacy ? (
+            <span
+              className="chat-icon-button chat-compose-privacy"
+              role="img"
+              aria-label={privacyStatus}
+              title={privacyStatus}
+            >
+              <PrivacyIcon size={18} aria-hidden="true" />
+            </span>
+          ) : null}
+          <button
+            className={connected ? 'chat-send' : 'chat-send chat-connection-action'}
+            type={connected ? 'submit' : 'button'}
+            aria-label={action}
+            aria-describedby={connected ? undefined : hintId}
+            title={connectionMessage ?? hint ?? action}
+            disabled={connected ? !canSend : limited}
+            onClick={
+              !connected && !limited
+                ? (event) => {
+                    // A fast reconnect can turn this control back into a submit button.
+                    event.preventDefault();
+                    onRetry();
+                  }
+                : undefined
+            }
+          >
+            <Icon size={connected ? 19 : 16} aria-hidden="true" />
+            {connected ? null : <span>{action}</span>}
+          </button>
+        </div>
       </form>
       {actionError ? (
         <p className="chat-compose-error" role="alert">

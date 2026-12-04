@@ -551,7 +551,7 @@
     "privateOffline": "对方已离线，无法发送。",
     "saveLocally": "保存本机记录",
     "clearHistory": "清空全部本机记录",
-    "clearConfirm": "清空本机消息、草稿和会话？超过服务端 7 天保留期的记录无法恢复。",
+    "clearConfirm": "清空本机消息、草稿和会话？私聊清理后无法从服务器恢复。公共和管理记录在服务器保留 7 天。",
     "serverHistoryNote": "长期保存消息；退出登录或切换账号时清空。",
     "storageFailed": "无法保存本机记录或草稿，关闭页面后可能丢失。",
     "restoreDraft": "恢复到输入框",
@@ -584,11 +584,12 @@
       "accepted": "已发送",
       "unknown": "发送结果待确认",
       "unknownHint": "先查看会话，再决定是否重发。",
-      "failed": "发送失败"
+      "failed": "发送失败",
+      "forwarded": "已转发"
     },
     "errors": {
       "default": "聊天暂时不可用，请稍后重试。",
-      "websocket_required": "网页聊天需要浏览器支持安全 WebSocket 和 Web Crypto。",
+      "websocket_required": "网页聊天需要浏览器支持安全 WebSocket、Web Crypto 和 WebAssembly。",
       "chat_key_unconfigured": "网页聊天的加密公钥未配置或无效。",
       "connection_failed": "聊天连接失败。",
       "chat_unavailable": "聊天服务暂时不可用。",
@@ -596,6 +597,7 @@
       "chat_busy": "聊天服务繁忙，请稍后发送。",
       "invalid_response": "聊天连接验证失败，请重试连接。",
       "invalid_message": "请发送不超过 256 个字符的单行文字。",
+      "private_web_offline": "对方未打开网页聊天，无法发送端到端加密私聊。",
       "recipient_unavailable": "对方已离线或无法接收私聊。",
       "staff_required": "你当前没有管理聊天权限。",
       "rate_limited": "发送过于频繁，请稍后再试。",
@@ -610,7 +612,10 @@
       "authorization_timeout": "聊天授权超时，请重试。",
       "connection_timeout": "连接已失去响应。",
       "unauthenticated": "请先登录。",
-      "chat_capacity": "网页聊天连接已满，请稍后重试。"
+      "chat_capacity": "网页聊天连接已满，请稍后重试。",
+      "private_required": "请使用端到端加密发送网页私聊。",
+      "private_keys_changed": "加密接收密钥已更换，请手动重发。",
+      "private_key_unverified": "无法验证网页会话密钥，消息未能安全投递。"
     },
     "staffUnavailable": "管理聊天权限已失效，请选择其他频道。",
     "settings": "聊天设置",
@@ -662,13 +667,45 @@
     "confirmClear": "清空全部记录",
     "description": "与游戏内和网页玩家实时聊天。",
     "notifications": {
-      "label": "私聊与提及通知",
+      "encryptedBody": "收到一条端到端加密私聊",
+      "label": "系统通知",
+      "whileOpen": "保持聊天页打开即可接收",
       "unsupported": "此浏览器不支持网页通知",
       "denied": "通知已被浏览器阻止",
       "error": "通知未能启用，点击重试",
-      "mentionTitle": "{name} 在{channel}频道提到了你"
+      "newMessage": "收到新消息",
+      "channelTitle": "{name} · {channel}",
+      "mentionTitle": "{name} 在{channel}频道提到了你",
+      "scopeLabel": "提醒对象",
+      "scope": {
+        "private": "私聊",
+        "mentions": "频道提及",
+        "public": "公共频道其他消息",
+        "staff": "管理频道其他消息"
+      },
+      "whenLabel": "触发时机",
+      "when": {
+        "away": "未查看该会话时",
+        "background": "仅在后台时"
+      },
+      "previewLabel": "通知预览",
+      "preview": {
+        "hidden": "仅提示新消息",
+        "sender": "显示发送者",
+        "message": "显示发送者和正文"
+      },
+      "silent": "静音显示",
+      "pauseLabel": "暂停提醒",
+      "pausedUntil": "提醒已暂停至 {time}",
+      "pause": {
+        "15": "15 分钟",
+        "60": "1 小时",
+        "480": "8 小时"
+      },
+      "resume": "恢复提醒",
+      "saveFailed": "无法保存通知偏好。"
     },
-    "disableHistoryConfirm": "关闭保存并清空本机消息、草稿和会话？超过服务端 7 天保留期的记录无法恢复。",
+    "disableHistoryConfirm": "关闭保存并清空本机消息、草稿和会话？私聊清理后无法从服务器恢复。公共和管理记录在服务器保留 7 天。",
     "messagePlaceholder": "输入消息…",
     "composePlaceholder": "发送到{channel}…",
     "navigationUnread": "频道与私聊，{count, plural, other {# 条未读消息}}",
@@ -692,6 +729,19 @@
       "copySelection": "复制所选文字",
       "mention": "提及此人",
       "private": "发起私聊"
+    },
+    "translation": {
+      "translate": "翻译",
+      "hide": "隐藏译文",
+      "cancel": "取消翻译",
+      "continue": "继续翻译",
+      "result": "译文",
+      "working": "翻译中…",
+      "downloading": "正在下载语言模型（{progress}%）",
+      "sourceLanguage": "原文语言",
+      "unavailable": "这条消息暂时无法翻译。",
+      "unchanged": "无需翻译。",
+      "failed": "翻译失败。"
     },
     "activity": {
       "count": "{count, plural, other {# 条玩家动态}}",
@@ -757,7 +807,7 @@
       "statisticsFailed": "统计暂不可用。",
       "matching": "{count, plural, other {# 条可清理}}",
       "clearSelected": "清理本机消息",
-      "confirm": "清理{scope}中 {date} 及以前的{count, plural, other { # 条消息}}？超过服务端 7 天保留期的记录无法恢复。",
+      "confirm": "清理{scope}中 {date} 及以前的{count, plural, other { # 条消息}}？私聊清理后无法从服务器恢复。公共和管理记录在服务器保留 7 天。",
       "confirmAction": "清理消息",
       "confirmDisable": "关闭并清空",
       "clearing": "正在清理…",
@@ -832,7 +882,12 @@
       "display": "外观与显示",
       "notifications": "消息通知",
       "history": "本机记录"
-    }
+    },
+    "saveEncrypted": "在本机以明文保存今后的加密私聊和私聊草稿",
+    "privateGameCopy": "此条消息在游戏内显示正文",
+    "privateGameOnly": "对方仅在游戏中在线。点击锁图标，允许本条消息在游戏内显示正文。",
+    "privateGameVisible": "普通私聊，游戏中可见正文",
+    "privateEncrypted": "端到端加密，游戏内仅提醒"
   },
   "pcl2": {
     "title": "PCL2 主页",

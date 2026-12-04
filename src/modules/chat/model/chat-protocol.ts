@@ -144,11 +144,13 @@ const userMessageSchema = z
     sender: senderSchema,
     content: contentSchema,
     mentioned: z.boolean(),
+    encrypted: z.literal(true).optional(),
     source: sourceSchema,
   })
   .refine(
     (value) => value.channel !== 'private' || Boolean(value.targetUuid && value.sender.playerUuid),
   )
+  .refine((value) => !value.encrypted || (value.channel === 'private' && value.source.kind === 'web'))
   .refine((value) => value.source.kind !== 'social' || value.channel === 'public')
   .refine((value) => value.source.kind === 'social' || Boolean(value.sender.playerUuid))
   .refine((value) => !value.requestId || value.source.kind === 'web');
@@ -178,10 +180,10 @@ export const chatMessageSchema = z.discriminatedUnion('kind', [
   serverMessageSchema,
 ]);
 
-const peerSchema = z.object({
+const peerSchema = z.strictObject({
   playerUuid: uuid,
   name,
-  game: z.boolean(),
+  gameSession: z.uuidv4().optional(),
   webConnections: z.number().int().min(0).max(32),
 });
 
@@ -210,7 +212,7 @@ function expandMessage(value: unknown, channel?: unknown) {
   return message;
 }
 
-const historyChannels = z.array(z.enum(['public', 'private', 'staff'])).min(1).max(3)
+const historyChannels = z.array(z.enum(['public', 'staff'])).min(1).max(2)
   .refine(channels => new Set(channels).size === channels.length);
 const receiptItem = z.object({
   requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
@@ -218,7 +220,7 @@ const receiptItem = z.object({
 });
 
 const serverEvent = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), connectionId: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }),
+  z.object({ type: z.literal('hello'), connectionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
   z.object({
     type: z.literal('authorized'),
     playerUuid: uuid,
@@ -228,7 +230,7 @@ const serverEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('lease'), validForMs: z.number().int().min(0).max(60_000), staff: z.boolean().optional() }),
   z.object({
     type: z.literal('checkpoint'),
-    channel: z.enum(['public', 'private', 'staff']),
+    channel: z.enum(['public', 'staff']),
     from: historyToken,
     to: historyToken,
   }),
@@ -255,7 +257,7 @@ const serverEvent = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('history'),
     requestId: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/),
-    channel: z.enum(['public', 'staff', 'private']),
+    channel: z.enum(['public', 'staff']),
     messages: z.array(chatMessageSchema).max(256),
     checkpoint: historyToken.optional(),
     nextPage: historyToken.optional(),

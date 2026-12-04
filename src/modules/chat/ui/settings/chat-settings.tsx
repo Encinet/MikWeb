@@ -5,10 +5,13 @@ import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
 
-import type { useChatNotifications } from '@/modules/chat/model/use-chat-notifications';
 import type { ChatPreferences } from '@/modules/chat/model/workspace/chat-workspace';
 import type { ChatHistoryControls } from '@/modules/chat/ui/settings/chat-history-settings';
 import { ChatHistorySettings } from '@/modules/chat/ui/settings/chat-history-settings';
+import {
+  ChatNotificationSettings,
+  type ChatNotificationControls,
+} from '@/modules/chat/ui/settings/chat-notification-settings';
 import { Switch } from '@/shared/ui/switch';
 
 type ChatSettingsCategory = 'display' | 'notifications' | 'history';
@@ -22,7 +25,7 @@ export function ChatSettings({
   onPreferenceChange,
 }: {
   chat: ChatHistoryControls;
-  notifications: Pick<ReturnType<typeof useChatNotifications>, 'status' | 'busy' | 'toggle'>;
+  notifications: ChatNotificationControls;
   appearance: ReactNode;
   initialCategory?: ChatSettingsCategory;
   preferences: ChatPreferences;
@@ -37,15 +40,6 @@ export function ChatSettings({
     { key: 'notifications', icon: Bell },
     { key: 'history', icon: HardDrive },
   ] as const;
-  const notificationHelp = useId();
-  const notificationUnavailable =
-    notifications.status === 'unsupported' || notifications.status === 'denied';
-  const notificationError =
-    notifications.status === 'unsupported' ||
-    notifications.status === 'denied' ||
-    notifications.status === 'error'
-      ? notifications.status
-      : null;
   return (
     <div className="chat-settings">
       <div
@@ -163,32 +157,7 @@ export function ChatSettings({
           <header className="chat-settings-heading">
             <h3>{t('settingsSections.notifications')}</h3>
           </header>
-          <div className="ui-settings-list">
-            <div className="ui-setting-row">
-              <div className="ui-setting-row__label">
-                <span>
-                  <Bell size={18} aria-hidden="true" />
-                </span>
-                <div>
-                  <strong>{t('notifications.label')}</strong>
-                  {notificationError ? (
-                    <small id={notificationHelp} role="status">
-                      {t(`notifications.${notificationError}`)}
-                    </small>
-                  ) : null}
-                </div>
-              </div>
-              <Switch
-                label={t('notifications.label')}
-                checked={notifications.status === 'on'}
-                disabled={notifications.busy || notificationUnavailable}
-                describedBy={notificationError ? notificationHelp : undefined}
-                onChange={() => {
-                  void notifications.toggle();
-                }}
-              />
-            </div>
-          </div>
+          <ChatNotificationSettings notifications={notifications} staff={chat.staff} />
         </section>
         <section
           role="tabpanel"
@@ -197,6 +166,14 @@ export function ChatSettings({
           hidden={category !== 'history'}
         >
           <ChatHistorySettings chat={chat} active={category === 'history'} />
+          <div className="ui-setting-row">
+            <div className="ui-setting-row__label">
+              <span><HardDrive size={18} aria-hidden="true" /></span>
+              <strong>{t('saveEncrypted')}</strong>
+            </div>
+            <Switch label={t('saveEncrypted')} checked={preferences.saveEncrypted === true} disabled={!chat.persist}
+              onChange={(saveEncrypted) => onPreferenceChange({saveEncrypted})} />
+          </div>
         </section>
       </div>
     </div>

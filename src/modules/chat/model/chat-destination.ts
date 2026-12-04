@@ -3,6 +3,21 @@ export type ChatDestination =
   | { channel: 'public' | 'staff' }
   | { channel: 'private'; targetUuid: string; name: string };
 
+export interface ChatGameSessions {
+  sender: string;
+  target: string;
+}
+
+export function gameSessionsFor(
+  players: readonly { playerUuid: string; gameSession?: string }[],
+  owner: string,
+  peer: string,
+): ChatGameSessions | undefined {
+  const sender = players.find((p) => p.playerUuid === owner)?.gameSession ?? '';
+  const target = players.find((p) => p.playerUuid === peer)?.gameSession ?? '';
+  return sender || target ? { sender, target } : undefined;
+}
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Normalize untrusted notification destinations without pulling message parsers into the worker. */

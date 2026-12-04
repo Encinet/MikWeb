@@ -3,6 +3,7 @@ import '../globals.css';
 import type { Metadata, Viewport } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
+
 import { AuthProvider } from '@/modules/auth/model/auth-provider';
 import { ChatAccountGuard } from '@/modules/chat/model/chat-account-guard';
 import { SITE_NAME, SITE_SHORT_NAME } from '@/shared/config/site-config';
@@ -13,6 +14,7 @@ import SiteBackground from '@/site/background/ui/site-background';
 import SiteFooter from '@/site/footer/ui/site-footer';
 import SiteHeader from '@/site/header/ui/site-header';
 import { SkipToContent } from '@/site/header/ui/skip-to-content';
+import { SiteNavigation } from '@/site/layout/fullscreen-page';
 import SiteDocument, { getDocumentNonce } from '@/site/layout/site-document';
 import { PrintFooter, PrintHeader } from '@/site/print/ui/print-chrome';
 import { PrintPreparation } from '@/site/print/ui/print-preparation';
@@ -101,11 +103,11 @@ export default async function LocaleLayout({
             <ThemeColor />
             <StructuredData locale={locale} />
             <SiteBackground />
-            <SkipToContent targetId={MAIN_CONTENT_ID}>
-              {navigation('skipToContent')}
-            </SkipToContent>
+            <SkipToContent targetId={MAIN_CONTENT_ID}>{navigation('skipToContent')}</SkipToContent>
             <Suspense>
-              <SiteHeader />
+              <SiteNavigation>
+                <SiteHeader />
+              </SiteNavigation>
             </Suspense>
             <PrintHeader locale={locale} />
             <PrintPreparation />
@@ -118,7 +120,9 @@ export default async function LocaleLayout({
               {building}
             </main>
             <PrintFooter />
-            <SiteFooter />
+            <SiteNavigation>
+              <SiteFooter />
+            </SiteNavigation>
           </AuthProvider>
         </ClientMessages>
       </ThemeProvider>

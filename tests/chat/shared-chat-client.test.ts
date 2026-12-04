@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHAT_SIGNING_KEY_BYTES } from '@/modules/chat/lib/connection/chat-keys';
+import { CHAT_SIGNING_KEY_BYTES } from '@/modules/chat/lib/connection/chat-opening';
 import type { PageCommand, WorkerUpdate } from '@/modules/chat/lib/connection/chat-port';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
 import type { ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
@@ -16,7 +16,7 @@ test('the shared chat client reads history and persists live messages without Pr
   class Worker {
     readonly port = port;
   }
-  const scope = 'a'.repeat(43);
+  const scope = 'a'.repeat(64);
   const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const workerDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'SharedWorker');
   const promiseDescriptor = Object.getOwnPropertyDescriptor(Promise, 'withResolvers')!;
@@ -64,11 +64,19 @@ test('the shared chat client reads history and persists live messages without Pr
   }
 });
 
-test('a tab keeps a responsive shared worker and redials locally when it stops answering during reconnect', (t) => {
+test('a tab keeps a responsive shared worker and redials locally when it stops answering during reconnect', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const commands: PageCommand[] = [];
   let portClosed = false;
   let dials = 0;
+  const dialed = Promise.withResolvers<void>();
+  const fetchAsset = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
+    if (input instanceof URL && input.pathname.endsWith('.wasm')) return fetchAsset(input, options);
+    assert.equal(input, '/api/chat/connect');
+    assert.deepEqual(JSON.parse(String(options?.body)), { type: 'admit', chatScope: 'a'.repeat(64) });
+    return Response.json({ ticket: 'A'.repeat(43) });
+  });
   const port = Object.assign(new EventTarget(), {
     onmessage: null as ((event: MessageEvent<WorkerUpdate>) => void) | null,
     postMessage(command: PageCommand) {
@@ -86,6 +94,7 @@ test('a tab keeps a responsive shared worker and redials locally when it stops a
     WebSocket: class {
       constructor() {
         dials++;
+        dialed.resolve();
       }
       close() {}
     },
@@ -102,7 +111,7 @@ test('a tab keeps a responsive shared worker and redials locally when it stops a
   const original = process.env[key];
   process.env[key] = Buffer.alloc(CHAT_SIGNING_KEY_BYTES).toString('base64url');
   const states: string[] = [];
-  const tab = createPageChat(OWNER, 'a'.repeat(43), {
+  const tab = createPageChat(OWNER, 'a'.repeat(64), {
     onConnection(state) {
       states.push(state.status);
     },
@@ -140,6 +149,7 @@ test('a tab keeps a responsive shared worker and redials locally when it stops a
 
   t.mock.timers.tick(5000);
   assert.equal(portClosed, true);
+  await dialed.promise;
   assert.equal(dials, 1);
   assert.equal(states.at(-1), 'connecting');
   update(

@@ -75,7 +75,7 @@ export function PeerPresence({ player }: { player: ChatPeer }) {
       : t('presence.web');
   return (
     <span className="chat-peer-presence">
-      {player.game ? (
+      {player.gameSession ? (
         <span title={t('game')}>
           <Gamepad2 size={13} aria-hidden="true" />
           <span className="sr-only">{t('game')}</span>

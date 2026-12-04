@@ -1,9 +1,12 @@
-export interface AuthAccount {
-  chatScope?: string;
+export interface AccountProfile {
   playerUuid: string;
   currentName: string;
   role: 'default' | 'member' | 'moderator' | 'custodian';
   passkeyCount: number;
+}
+
+export interface AuthAccount extends AccountProfile {
+  chatScope: string;
 }
 
 export interface AuthSession {
@@ -25,11 +28,10 @@ export interface AuthPasskey {
 }
 
 export type AuthMeResponse =
-  | { authenticated: false }
-  | { authenticated: true; account: AuthAccount };
+  { authenticated: false } | { authenticated: true; account: AuthAccount };
 
 export interface AccountSecurityResponse {
-  account: AuthAccount;
+  account: AccountProfile;
   session: AuthSession;
   sessions: AuthSession[];
   passkeys: AuthPasskey[];

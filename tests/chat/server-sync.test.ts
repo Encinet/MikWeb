@@ -223,7 +223,7 @@ test('cleanup combines message type and date, preserves workspace and progress, 
   ];
   for (const record of records) await saveHistory(lease, record);
   await saveChatWorkspace(lease, { type: 'draft', key: 'public', text: 'Keep draft', at: now });
-  await saveHistorySync(lease, 'private', [], undefined, position('4'), new Set());
+  await saveHistorySync(lease, 'public', [], undefined, position('4'), new Set());
   const cleanup = { channel: 'private' as const, through: cutoff };
   assert.deepEqual(await readHistorySummary(lease, cleanup), {
     total: 4,
@@ -234,17 +234,17 @@ test('cleanup combines message type and date, preserves workspace and progress, 
   assert.ok(cleaned);
   assert.notEqual(cleaned.epoch, lease.epoch);
   assert.equal((await loadChatWorkspace(cleaned))?.drafts.public.text, 'Keep draft');
-  assert.deepEqual((await loadHistory(cleaned)).syncPositions.private, position('4'));
+  assert.deepEqual((await loadHistory(cleaned)).syncPositions.public, position('4'));
   assert.equal(await readHistorySummary(lease, cleanup), null);
   await saveHistory(lease, records[1]);
   await saveHistory(cleaned, records[1]);
-  await saveHistorySync(cleaned, 'private', [records[1]], position('4'), position('5'), new Set());
+  await saveHistorySync(cleaned, 'public', [], position('4'), position('5'), new Set());
   const snapshot = await loadHistory(cleaned);
   assert.deepEqual(
     snapshot.messages.map((record) => record.id),
     ['old-public', 'old-staff', 'recent-private'],
   );
-  assert.deepEqual(snapshot.syncPositions.private, position('5'));
+  assert.deepEqual(snapshot.syncPositions.public, position('5'));
   assert.equal((await readHistorySummary(cleaned, { channel: 'all', through: now }))?.total, 3);
   assert.equal(
     (await readHistorySummary(cleaned, { channel: 'staff', through: cutoff }))?.matching,

@@ -18,7 +18,7 @@ import {
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
 import { createBrowserEnvironment } from '../support/browser-environment';
-import { message, OWNER, order, PEER, player } from './fixtures';
+import { testPrivateChannel, message, OWNER, order, PEER, player } from './fixtures';
 
 class Socket implements ChatSessionTransport {
   onmessage: ChatSessionTransport['onmessage'] = null;
@@ -26,11 +26,12 @@ class Socket implements ChatSessionTransport {
   onerror: ChatSessionTransport['onerror'] = null;
   readyState: ChatSessionTransport['readyState'] = 'open';
   bufferedAmount = 0;
-  authorizationKey = 'test-key';
+  channelBinding = 'test-key';
   constructor(readonly server: Server) {}
   send(request: Parameters<ChatSessionTransport['send']>[0]) {
-    if (request.type === 'send') this.server.request(this, request);
-    else {
+    if (request.type === 'send') this.server.sends.push({socket:this,requestId:request.requestId,text:request.text});
+    else if (request.type === 'privateGamePrepare') this.server.sends.push({socket:this,requestId:request.requestId,text:''});
+    else if (request.type === 'receipts') {
       const items: { requestId: string; messageId: string }[] = [];
       for (const { message } of this.server.rows) {
         if (message.kind === 'user' && message.sender.playerUuid === OWNER &&
@@ -45,7 +46,7 @@ class Socket implements ChatSessionTransport {
   history(...[request, signal, receive]: Parameters<ChatSessionTransport['history']>) {
     return this.streams.run(request, signal, receive, () => {
       if (request.type === 'resume') {
-        for (const channel of ['public', 'private', 'staff'] as const) {
+        for (const channel of ['public', 'staff'] as const) {
           const since = request.positions[channel];
           if (since) this.server.request(this, { type: 'history', requestId: request.requestId + '-' + channel, channel, since });
         }
@@ -84,7 +85,7 @@ class Server {
       const socket = new Socket(this);
       this.sockets.push(socket);
       queueMicrotask(() => {
-        socket.receive({ type: 'hello', connectionId: 'a'.repeat(32) });
+        socket.receive({ type: 'hello', connectionId: 'a'.repeat(43) });
         socket.receive({
           type: 'authorized',
           playerUuid: OWNER,
@@ -96,6 +97,7 @@ class Server {
       return socket;
     },
     authorize: async () => ({ ok: true as const }),
+    privateSession: testPrivateChannel,
     now: () => this.now,
     schedule: (run: () => void, delay: number) => {
       if (delay > 2000) return () => {};
@@ -195,7 +197,7 @@ let server: Server;
 let current: ReturnType<typeof useWebChat> | null;
 const originalRetry = ChatSession.prototype.retry;
 const account = {
-  chatScope: 'a'.repeat(43),
+  chatScope: 'a'.repeat(64),
   playerUuid: OWNER,
   currentName: 'Owner',
   role: 'member' as const,
@@ -237,7 +239,7 @@ async function until(check: () => boolean) {
 }
 function complete() {
   const history = Object.values(state().serverHistory);
-  return history.length >= 2 && history.every((value) => !value.loading && !value.failed);
+  return history.length >= (server.staff ? 2 : 1) && history.every((value) => !value.loading && !value.failed);
 }
 beforeEach(async () => {
   browser = createBrowserEnvironment();
@@ -255,7 +257,7 @@ afterEach(async () => {
   await deleteChatHistoryDatabase(() => assert.fail('Leaked test database'));
 });
 
-test('automatically syncs all pages and offline private threads, deduplicates live traffic and resumes incrementally after reload', async () => {
+test('syncs archived pages and excludes offline private threads, deduplicates live traffic and resumes incrementally after reload', async () => {
   await mount();
   await until(() => server.pending.length > 0);
   let notifications = 0;
@@ -267,13 +269,13 @@ test('automatically syncs all pages and offline private threads, deduplicates li
     server.release();
   });
   await until(complete);
-  assert.equal(state().messages.length, 207);
-  assert.equal(new Set(state().messages.map((record) => record.id)).size, 207);
+  assert.equal(state().messages.length, 206);
+  assert.equal(new Set(state().messages.map((record) => record.id)).size, 206);
   assert.equal(notifications, 1);
   assert.equal(state().unread.get('public')?.count, 1);
   assert.ok(server.requests.some((request) => request.channel === 'public' && request.page));
   assert.ok(
-    server.requests.some((request) => request.channel === 'private' && !request.targetUuid),
+    server.requests.every((request) => request.channel === 'public'),
   );
   const lease = state().historyLease;
   assert.ok(lease);
@@ -282,15 +284,15 @@ test('automatically syncs all pages and offline private threads, deduplicates li
     cache = await loadHistory(lease);
   });
   assert.ok(cache);
-  assert.equal(cache.messages.length, 207);
-  assert.equal(cache.historicalIds.size, 206);
+  assert.equal(cache.messages.length, 206);
+  assert.equal(cache.historicalIds.size, 205);
   const start = server.requests.length;
   await browser.close();
   browser = createBrowserEnvironment();
   current = null;
   await mount();
   await until(complete);
-  assert.equal(state().messages.length, 207);
+  assert.equal(state().messages.length, 206);
   assert.ok(
     server.requests.slice(start).every((request) => Boolean(request.since) && !request.page),
   );
@@ -342,7 +344,7 @@ test('resumes an interrupted backfill from the committed page and discards a pag
     server.requests.slice(start).find((request) => request.channel === 'public')?.page,
     before,
   );
-  assert.equal(state().messages.length, 206);
+  assert.equal(state().messages.length, 205);
   server.hold = true;
   await act(async () => {
     void state().loadServerHistory('public');
@@ -393,19 +395,20 @@ test('a new staff grant backfills staff history and revocation clears it from me
 });
 
 test('manual retry reads the failed history channel without reloading synced channels', async () => {
+  server.staff = true;
   await mount();
-  await until(() => server.pending.some(({ page }) => page.channel === 'private'));
-  const index = server.pending.findIndex(({ page }) => page.channel === 'private');
+  await until(() => server.pending.some(({ page }) => page.channel === 'staff'));
+  const index = server.pending.findIndex(({ page }) => page.channel === 'staff');
   const [{ socket, page }] = server.pending.splice(index, 1);
   await act(async () => {
     socket.receive({ type: 'error', requestId: page.requestId, error: 'history_unavailable' });
     server.release();
   });
-  await until(() => Boolean(state().serverHistory.private?.failed && state().serverHistory.public?.revision));
+  await until(() => Boolean(state().serverHistory.staff?.failed && state().serverHistory.public?.revision));
   const start = server.requests.length;
   await act(async () => state().retryServerHistory());
   await until(complete);
-  assert.deepEqual(server.requests.slice(start).map(({ channel }) => channel), ['private']);
+  assert.deepEqual(server.requests.slice(start).map(({ channel }) => channel), ['staff']);
 });
 
 test('an empty player snapshot is distinct from waiting for a fresh snapshot after reconnecting', async () => {
@@ -454,7 +457,7 @@ test('a missed cache-reset notification renews the lease instead of repeatedly r
     void state().loadServerHistory('public');
   });
   await until(() => state().historyLease?.epoch === epoch && complete());
-  assert.equal(state().messages.length, 206);
+  assert.equal(state().messages.length, 205);
   assert.ok(
     server.requests.slice(start).some((query) => query.channel === 'public' && !query.since),
   );
@@ -502,7 +505,7 @@ test('unavailable browser storage keeps live chat and history synchronization us
     await until(
       () => state().storageFailed && state().connection.status === 'online' && complete(),
     );
-    assert.equal(state().messages.length, 206);
+    assert.equal(state().messages.length, 205);
     assert.equal(state().historyLease, null);
     await act(async () => server.live());
     assert.equal(state().messages.at(-1)?.id, 'live-new');
@@ -581,23 +584,23 @@ test('channel-scoped gaps during a history read trigger one more catchup and lea
 });
 
 
-test('a committed private send recovers its receipt and then merges its historical echo into one row', async () => {
+test('an unconfirmed private send stays local across reconnect without a history lookup', async () => {
   server.hold = false;
   await mount();
   await until(complete);
   const first = server.sockets[0];
   await act(async () => {
-    first.receive({ type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', game: true, webConnections: 0 }], staffPlayers: [] });
-    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'ack lost'));
+    first.receive({ type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }], staffPlayers: [] });
+    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'ack lost', undefined, {sender:'', target:PEER}));
   });
   const sent = server.sends.at(-1)!;
   server.add(message({ id: 'committed-private', channel: 'private', sender: player(OWNER), targetUuid: PEER,
     source: { kind: 'web' }, requestId: sent.requestId }));
   server.hold = true;
   await act(async () => first.close());
-  await until(() => state().pending.some(item => item.messageId === 'committed-private' && item.status === 'accepted'));
+  await until(() => state().connection.status === 'online' && state().pending.some(item => item.status === 'unknown'));
   assert.equal(server.sends.length, 1);
   await act(async () => server.release());
-  await until(() => complete() && !state().pending.length);
-  assert.equal(state().messages.filter(record => record.id === 'committed-private').length, 1);
+  await until(complete);
+  assert.equal(state().messages.filter(record => record.id === 'committed-private').length, 0);
 });

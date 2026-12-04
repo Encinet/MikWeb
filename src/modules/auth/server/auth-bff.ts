@@ -1,15 +1,16 @@
 import 'server-only';
 
 import { cookies } from 'next/headers';
+
 import { SESSION_COOKIE_NAME } from '@/modules/auth/model/auth-cookies';
-import { DATA_API_ORIGIN } from '@/shared/config/service-config';
 import { isRecord } from '@/shared/lib/is-record';
 import {
-  RequestBodyLimitError,
   readLimitedRequestBody,
+  RequestBodyLimitError,
 } from '@/shared/server/limited-request-body';
 
-const DATA_AUTH_ORIGIN = process.env.MIKDATA_AUTH_ORIGIN ?? DATA_API_ORIGIN;
+import { authServiceUrl } from './auth-service-url';
+
 const LOGIN_COOKIE_NAME = '__Host-mik_login';
 const MAX_AUTH_BODY_BYTES = 64 * 1024;
 const AUTH_POST_PATHS = new Set([
@@ -101,21 +102,24 @@ async function forwardAuthRequest(
   request: Request,
   { path, method, body, browserNonce, sessionId }: UpstreamRequest,
 ): Promise<Response> {
-  const secret = process.env.MIKWEB_AUTH_CLIENT_SECRET?.trim();
-  if (!secret) return authError('auth_not_configured', 503);
+  const token = process.env.MIKWEB_TO_MIKDATA_TOKEN?.trim();
+  if (!token) return authError('auth_not_configured', 503);
   const upstreamHeaders = new Headers({
     Accept: 'application/json',
     'Content-Type': 'application/json',
     'X-Mik-Client-Key': clientRateLimitKey(request),
-    'X-Mikweb-Auth': secret,
+    'X-Mikweb-Auth': token,
   });
   if (browserNonce !== undefined) upstreamHeaders.set('X-Mik-Browser-Nonce', browserNonce);
   if (sessionId !== undefined) upstreamHeaders.set('X-Mik-Session', sessionId);
 
+  let upstreamUrl: URL;
   try {
-    const upstreamUrl = new URL(path, DATA_AUTH_ORIGIN);
-    if (upstreamUrl.protocol !== 'https:' || upstreamUrl.username || upstreamUrl.password)
-      return authError('auth_not_configured', 503);
+    upstreamUrl = authServiceUrl(path);
+  } catch {
+    return authError('auth_not_configured', 503);
+  }
+  try {
     const upstream = await fetch(upstreamUrl, {
       method,
       headers: upstreamHeaders,

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from '@hpke/core';
-import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { Aes256Gcm, CipherSuite, HkdfSha384 } from '@hpke/core';
+import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
+import { MlKem1024 } from '@hpke/ml-kem';
 
 import {
   ChatTransport,
   UnconfiguredChatTransport,
 } from '@/modules/chat/lib/connection/chat-transport';
+import { loadChatPqc } from '@/modules/chat/wasm/chat-pqc';
 import { CHAT_PROTOCOL_VERSION, CHAT_TRANSPORT_URL } from '@/shared/config/service-config';
 
 const websocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')!;
@@ -17,17 +18,20 @@ const origin = 'https://mcmik.top';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const suite = new CipherSuite({
-  kem: new DhkemP256HkdfSha256(),
-  kdf: new HkdfSha256(),
+  kem: new MlKem1024(),
+  kdf: new HkdfSha384(),
   aead: new Aes256Gcm(),
 });
-const id = 'a'.repeat(32);
+const rawId = new Uint8Array(32).fill(7);
+const id = Buffer.from(rawId).toString('base64url');
 
 class Socket {
   static instance: Socket;
+  static created = Promise.withResolvers<Socket>();
   binaryType = 'blob';
   protocol = CHAT_PROTOCOL_VERSION;
   bufferedAmount = 0;
+  onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -36,6 +40,8 @@ class Socket {
 
   constructor(readonly url: string, readonly version: string) {
     Socket.instance = this;
+    Socket.created.resolve(this);
+    Socket.created = Promise.withResolvers<Socket>();
   }
 
   async next() {
@@ -60,13 +66,6 @@ function encode(bytes: Uint8Array) {
   return Buffer.from(bytes).toString('base64url');
 }
 
-function confirmation(enc: ArrayBuffer, sealedId: ArrayBuffer) {
-  const frame = new Uint8Array(enc.byteLength + sealedId.byteLength);
-  frame.set(new Uint8Array(enc));
-  frame.set(new Uint8Array(sealedId), enc.byteLength);
-  return frame.buffer;
-}
-
 function record(kind: number, body: unknown, exchange?: number) {
   const bytes = body === undefined ? new Uint8Array() : encoder.encode(JSON.stringify(body));
   const prefix = exchange === undefined ? 1 : 5;
@@ -77,41 +76,64 @@ function record(kind: number, body: unknown, exchange?: number) {
   return frame;
 }
 
-async function connect() {
+const ticket = encode(new Uint8Array(32).fill(91));
+const admit = async () => ({ ok: true as const, ticket });
+
+async function connect(signer = ml_dsa87.keygen()) {
   Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Socket });
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin } });
-  const mlDsa = ml_dsa65.keygen();
-  const p256 = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
-    'sign',
-    'verify',
+  const created = Socket.created.promise;
+  const transport = new ChatTransport(admit, encode(signer.publicKey));
+  const socket = await created;
+  socket.onopen!();
+  const challenge = await socket.next();
+  assert.equal(challenge.length, 64);
+  assert.equal(encode(challenge.subarray(0, 32)), ticket);
+  const kem = await suite.kem.generateKeyPair();
+  const publicKey = new Uint8Array(await suite.kem.serializePublicKey(kem.publicKey));
+  const transcript = Buffer.concat([
+    encoder.encode(['MIK Web Chat', CHAT_PROTOCOL_VERSION, '/ws', origin, ''].join('\0')),
+    challenge, signer.publicKey, publicKey,
   ]);
-  const p256Public = Buffer.from(await crypto.subtle.exportKey('raw', p256.publicKey));
-  const transport = new ChatTransport(encode(Buffer.concat([p256Public, mlDsa.publicKey])));
-  const server = await suite.kem.generateKeyPair();
-  const kem = ml_kem768.keygen();
-  const serverKey = encode(new Uint8Array(await suite.kem.serializePublicKey(server.publicKey)));
-  const mlKemKey = encode(kem.publicKey);
-  const context = [CHAT_PROTOCOL_VERSION, '/ws', origin, serverKey, mlKemKey].join('\0');
-  const transcript = encoder.encode(context);
-  const p256Signature = encode(
-    new Uint8Array(
-      await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, p256.privateKey, transcript),
-    ),
-  );
-  const mlDsaSignature = encode(ml_dsa65.sign(transcript, mlDsa.secretKey));
-  const socket = Socket.instance;
-  const hello = { type: 'hello', serverKey, mlKemKey, p256Signature, mlDsaSignature };
-  return { transport, socket, hello, context, server, kem, p256Public, mlDsaPublic: mlDsa.publicKey };
+  const hello = publicKey.buffer;
+  const info = await crypto.subtle.digest('SHA-384', transcript);
+  return { transport, socket, hello, kem, info, signer };
 }
 
-async function rejectsHello(transport: ChatTransport, socket: Socket, hello: object) {
+async function accept(peer: Awaited<ReturnType<typeof connect>>) {
+  peer.socket.receive(peer.hello);
+  const proof = await peer.socket.next();
+  assert.equal(proof.length, 1568 + 17);
+  const enc = proof.slice(0, 1568);
+  const incoming = await suite.createRecipientContext({ recipientKey: peer.kem, enc, info: peer.info });
+  assert.ok([0, 1].includes(new Uint8Array(await incoming.open(proof.slice(1568)))[0]));
+  const derive = (label: string, length: number) => incoming.export(
+    Buffer.concat([Buffer.from(label + '\0'), enc]), length,
+  );
+  const key = await crypto.subtle.importKey('raw', await derive('response key', 32), 'AES-GCM', false, ['encrypt']);
+  const baseNonce = new Uint8Array(await derive('response nonce', 12));
+  const binding = encode(new Uint8Array(await derive('account binding', 48)));
+  let seq = 0;
+  const seal = (clear: Uint8Array<ArrayBuffer>) => {
+    const iv = Buffer.from(baseNonce);
+    iv.writeUInt32BE((iv.readUInt32BE(8) ^ seq++) >>> 0, 8);
+    return crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, clear);
+  };
+  const sign = (encryptedId: ArrayBuffer, secret = peer.signer.secretKey) => {
+    const finished = Buffer.concat([encoder.encode('MIK Web Chat server finished\0'), new Uint8Array(peer.info), proof, new Uint8Array(encryptedId)]);
+    return new Uint8Array([...ml_dsa87.sign(finished, secret), ...new Uint8Array(encryptedId)]).buffer;
+  };
+  return { incoming, seal, binding, sign };
+}
+
+async function rejectsFrame(transport: ChatTransport, socket: Socket, frame: string | ArrayBuffer) {
   const failed = Promise.withResolvers<string>();
-  transport.onerror = failed.resolve;
-  socket.receive(JSON.stringify(hello));
+  transport.onerror = failure => failed.resolve(String(failure));
+  socket.receive(frame);
   assert.equal(await failed.promise, 'protocol');
   assert.equal(transport.readyState, 'closed');
   assert.deepEqual(socket.writes, []);
-  assert.equal(transport.authorizationKey, '');
+  assert.equal(transport.channelBinding, '');
 }
 
 afterEach(() => {
@@ -121,7 +143,8 @@ afterEach(() => {
 });
 
 test('authenticates both directions and multiplexes history without the newer Promise or AbortSignal APIs', async () => {
-  const { transport, socket, hello, context, server, kem } = await connect();
+  const peer = await connect();
+  const { transport, socket } = peer;
   const ready = Promise.withResolvers<void>();
   const events: unknown[] = [];
   transport.onmessage = (event) => {
@@ -132,33 +155,14 @@ test('authenticates both directions and multiplexes history without the newer Pr
     assert.equal(socket.url, CHAT_TRANSPORT_URL);
     assert.equal(socket.version, CHAT_PROTOCOL_VERSION);
     assert.equal(socket.binaryType, 'arraybuffer');
-    socket.receive(JSON.stringify(hello));
-    const proof = await socket.next();
-    assert.equal(proof.length, 65 + 65 + 1088 + 17);
-    assert.equal(transport.authorizationKey, '');
+    const { incoming, seal, binding, sign } = await accept(peer);
+    assert.equal(transport.channelBinding, '');
     assert.deepEqual(events, []);
-    const client = await suite.kem.deserializePublicKey(proof.slice(0, 65));
-    const kemCiphertext = proof.slice(130, 1218);
-    const psk = { key: ml_kem768.decapsulate(kemCiphertext, kem.secretKey), id: kemCiphertext };
-    const incoming = await suite.createRecipientContext({
-      recipientKey: server,
-      senderPublicKey: client,
-      enc: proof.slice(65, 130),
-      info: encoder.encode(context + '\0client'),
-      psk,
-    });
-    assert.ok([0, 1].includes(new Uint8Array(await incoming.open(proof.slice(1218)))[0]));
-    const outgoing = await suite.createSenderContext({
-      recipientPublicKey: client,
-      senderKey: server,
-      info: encoder.encode(context + '\0server'),
-      psk,
-    });
-    socket.receive(confirmation(outgoing.enc, await outgoing.seal(encoder.encode(id))));
-    const deliver = async (frame: Uint8Array<ArrayBuffer>) => socket.receive(await outgoing.seal(frame));
+    socket.receive(sign(await seal(rawId)));
+    const deliver = async (frame: Uint8Array<ArrayBuffer>) => socket.receive(await seal(frame));
     await deliver(record(0, { type: 'authorized' }));
     await ready.promise;
-    assert.equal(transport.authorizationKey, encode(proof.slice(0, 65)));
+    assert.equal(transport.channelBinding, binding);
     assert.deepEqual(events, [{ type: 'hello', connectionId: id }, { type: 'authorized' }]);
 
     const replies: unknown[] = [];
@@ -174,7 +178,7 @@ test('authenticates both directions and multiplexes history without the newer Pr
         throw new Error('Cancelled history delivered a response');
       });
       second = transport.history(
-        { type: 'history', requestId: 'two', channel: 'private' }, new AbortController().signal,
+        { type: 'history', requestId: 'two', channel: 'staff' }, new AbortController().signal,
         (event) => replies.push(event),
       );
     } finally {
@@ -208,79 +212,115 @@ test('authenticates both directions and multiplexes history without the newer Pr
   }
 });
 
-test('rejects a server hello whose ML-KEM key was changed after signing', async () => {
-  const { transport, socket, hello } = await connect();
-  await rejectsHello(transport, socket, { ...hello, mlKemKey: encode(ml_kem768.keygen().publicKey) });
+test('requires the pinned signature before exposing the channel even with a valid encrypted ID', async () => {
+  const peer = await connect();
+  const server = await accept(peer);
+  const frame = server.sign(await server.seal(rawId), ml_dsa87.keygen().secretKey);
+  await rejectsFrame(peer.transport, peer.socket, frame);
 });
 
-test('rejects either earlier signing pin before opening a socket', async () => {
-  const { transport, socket, p256Public, mlDsaPublic } = await connect();
-  try {
-    for (const key of [p256Public, mlDsaPublic])
-      assert.throws(() => new ChatTransport(encode(key)), UnconfiguredChatTransport);
-    assert.equal(Socket.instance, socket);
-  } finally {
-    transport.close();
+test('rejects a correctly sized ML-KEM key with a noncanonical coefficient before sending a proof', async () => {
+  const peer = await connect();
+  new Uint8Array(peer.hello).set([0xff, 0x0f]);
+  await rejectsFrame(peer.transport, peer.socket, peer.hello);
+});
+
+test('each WASM encapsulation consumes fresh browser entropy and clears the shared frame slot', async (t) => {
+  const pqc = await loadChatPqc();
+  const { publicKey } = await suite.kem.generateKeyPair();
+  const encoded = new Uint8Array(await suite.kem.serializePublicKey(publicKey));
+  const seeds = [new Uint8Array(32).fill(1), new Uint8Array(32).fill(2)];
+  const expected = await Promise.all(seeds.map(ekm => suite.kem.encap({ recipientPublicKey: publicKey, ekm })));
+  let draws = 0;
+  let slot: Uint8Array | undefined;
+  t.mock.method(crypto, 'getRandomValues', (target: Uint8Array) => {
+    slot = target;
+    const seed = seeds[draws++];
+    if (!seed) throw new Error('entropy unavailable');
+    target.set(seed);
+    return target;
+  });
+  for (const result of expected) {
+    assert.deepEqual(pqc.encapsulate(encoded), result);
+    assert.ok(slot?.every(byte => byte === 0));
   }
+  assert.throws(() => pqc.encapsulate(encoded), /entropy unavailable/);
 });
 
-test('rejects an earlier negotiated subprotocol even with a signed current hello', async () => {
-  const { transport, socket, hello } = await connect();
-  socket.protocol = '2026-12-03-2';
-  await rejectsHello(transport, socket, hello);
+test('rejects a server finished from another connection under the same pin', async () => {
+  const first = await connect();
+  const server = await accept(first);
+  const signed = server.sign(await server.seal(rawId));
+  first.transport.close();
+  const second = await connect(first.signer);
+  await accept(second);
+  await rejectsFrame(second.transport, second.socket, signed);
 });
 
-for (const format of ['P-256', 'ML-DSA', 'mixed'] as const) {
-  test(`rejects a ${format} hello with previous handshake fields`, async () => {
-    const { transport, socket, hello } = await connect();
-    const earlier = {
-      'P-256': {
-        type: 'hello',
-        connectionId: id,
-        serverKey: hello.serverKey,
-        signature: hello.p256Signature,
-      },
-      'ML-DSA': {
-        type: 'hello',
-        serverKey: hello.serverKey,
-        mlKemKey: hello.mlKemKey,
-        signature: hello.mlDsaSignature,
-      },
-      mixed: { ...hello, connectionId: id },
-    };
-    await rejectsHello(transport, socket, earlier[format]);
-  });
-}
+test('rejects obsolete pins, text handshakes and earlier subprotocols', async () => {
+  const first = await connect();
+  for (const size of [65, 1952, 2017]) {
+    assert.throws(() => new ChatTransport(admit, encode(new Uint8Array(size))), UnconfiguredChatTransport);
+  }
+  await rejectsFrame(first.transport, first.socket, JSON.stringify({ type: 'hello' }));
+  const signer = ml_dsa87.keygen();
+  const created = Socket.created.promise;
+  const transport = new ChatTransport(admit, encode(signer.publicKey));
+  const socket = await created;
+  socket.protocol = '2026-12-03-3';
+  socket.onopen!();
+  assert.equal(transport.readyState, 'closed');
+  assert.deepEqual(socket.writes, []);
+});
 
-for (const signature of ['p256Signature', 'mlDsaSignature'] as const) {
-  test(`requires a valid ${signature} even if the other signature is valid`, async () => {
-    const { transport, socket, hello } = await connect();
-    const tampered = Buffer.from(hello[signature], 'base64url');
-    tampered[0] ^= 1;
-    await rejectsHello(transport, socket, { ...hello, [signature]: encode(tampered) });
-  });
-}
-
-test('rejects a server confirmation with a valid P-256 encapsulation and the wrong ML-KEM secret', async () => {
-  const { transport, socket, hello, server, kem, context } = await connect();
-  const failed = Promise.withResolvers<string>();
+test('releases no connection ID or channel binding on a damaged server confirmation', async () => {
+  const peer = await connect();
+  const ready = await accept(peer);
+  const confirmation = await ready.seal(rawId);
+  new Uint8Array(confirmation)[0] ^= 1;
   const events: unknown[] = [];
-  transport.onerror = failed.resolve;
-  transport.onmessage = (event) => events.push(event);
-  socket.receive(JSON.stringify(hello));
-  const proof = await socket.next();
-  const client = await suite.kem.deserializePublicKey(proof.slice(0, 65));
-  const kemCiphertext = proof.slice(130, 1218);
-  const psk = { key: ml_kem768.decapsulate(kemCiphertext, kem.secretKey), id: kemCiphertext };
-  psk.key[0] ^= 1;
-  const outgoing = await suite.createSenderContext({
-    recipientPublicKey: client,
-    senderKey: server,
-    info: encoder.encode(context + '\0server'),
-    psk,
-  });
-  socket.receive(confirmation(outgoing.enc, await outgoing.seal(encoder.encode(id))));
-  assert.equal(await failed.promise, 'protocol');
+  peer.transport.onmessage = event => events.push(event);
+  await rejectsFrame(peer.transport, peer.socket, ready.sign(confirmation));
   assert.deepEqual(events, []);
-  assert.equal(transport.authorizationKey, '');
+});
+
+test('rejects a replayed downstream record', async () => {
+  const peer = await connect();
+  const ready = await accept(peer);
+  const confirmation = await ready.seal(rawId);
+  const connected = Promise.withResolvers<void>();
+  peer.transport.onmessage = () => connected.resolve();
+  peer.socket.receive(ready.sign(confirmation));
+  await connected.promise;
+  const delivered = Promise.withResolvers<void>();
+  peer.transport.onmessage = () => delivered.resolve();
+  const event = await ready.seal(record(0, { type: 'authorized' }));
+  peer.socket.receive(event);
+  await delivered.promise;
+  await rejectsFrame(peer.transport, peer.socket, event);
+});
+
+test('denied and cancelled admissions open no WebSocket', async () => {
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Socket });
+  const previous = Socket.instance;
+  const pin = encode(ml_dsa87.keygen().publicKey);
+  const reason = { ok: false as const, status: 429, error: 'rate_limited', retryAfterMs: 60_000 };
+  let tickets = 0;
+  const early = new ChatTransport(async () => { tickets++; return admit(); }, pin);
+  early.close();
+  const denied = new ChatTransport(async () => reason, pin);
+  const closed = Promise.withResolvers<void>();
+  denied.onclose = closed.resolve;
+  denied.onerror = failure => assert.deepEqual(failure, reason);
+  await closed.promise;
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof admit>>>();
+  assert.equal(tickets, 0);
+  const started = Promise.withResolvers<AbortSignal>();
+  const stopped = new ChatTransport(requestSignal => { started.resolve(requestSignal); return pending.promise; }, pin);
+  const signal = await started.promise;
+  stopped.close();
+  assert.equal(signal.aborted, true);
+  pending.resolve(await admit());
+  await Promise.resolve();
+  assert.equal(Socket.instance, previous);
 });

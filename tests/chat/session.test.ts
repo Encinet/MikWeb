@@ -9,9 +9,9 @@ import type {
 } from '@/modules/chat/lib/connection/chat-session';
 import { browserChatEnvironment, ChatSession } from '@/modules/chat/lib/connection/chat-session';
 import type { ChatConnection } from '@/modules/chat/model/chat-connection';
-import { message, OTHER, OWNER, order, PEER, player } from './fixtures';
+import { testPrivateChannel, message, OTHER, OWNER, order, PEER, player } from './fixtures';
 
-const chatScope = 's'.repeat(43);
+const chatScope = 's'.repeat(64);
 
 class Clock {
   now = 0;
@@ -42,7 +42,7 @@ class Transport implements ChatSessionTransport {
   onerror: ChatSessionTransport['onerror'] = null;
   readyState: ChatSessionTransport['readyState'] = 'open';
   bufferedAmount = 0;
-  authorizationKey = 'test-public-key';
+  channelBinding = 'test-channel-binding';
   sent: string[] = [];
 
   send(value: Parameters<ChatSessionTransport['send']>[0]) {
@@ -106,6 +106,7 @@ function harness(
         return transport;
       },
       authorize,
+      privateSession: testPrivateChannel,
       now: () => clock.now,
       schedule: clock.schedule,
       subscribeOnline: (callback) => {
@@ -116,7 +117,7 @@ function harness(
   );
   const hello = (transport = transports.at(-1)) => {
     assert.ok(transport);
-    transport.receive({ type: 'hello', connectionId: 'a'.repeat(32) });
+    transport.receive({ type: 'hello', connectionId: 'a'.repeat(43) });
     return transport;
   };
   const online = (staff = false) => {
@@ -158,7 +159,7 @@ test('history requests and live traffic stay independent without Promise.withRes
   h.session.retry();
   const transport = h.online(true);
   const first = h.session.readHistory({ channel: 'public' });
-  const second = h.session.readHistory({ channel: 'private', targetUuid: PEER });
+  const second = h.session.readHistory({ channel: 'staff' });
   assert.equal(transport.sent.length, 2);
   const request = JSON.parse(transport.sent[0] ?? '{}');
   transport.receive({ type: 'message', message: message({ id: 'live' }) });
@@ -173,11 +174,11 @@ test('history requests and live traffic stay independent without Promise.withRes
   assert.equal(h.events.filter(({ event }) => event.type === 'message').length, 1);
   assert.equal(transport.sent.length, 2);
   const next = JSON.parse(transport.sent[1] ?? '{}');
-  assert.equal(next.targetUuid, PEER);
+  assert.equal(next.channel, 'staff');
   transport.receive({
     type: 'history',
     requestId: next.requestId,
-    channel: 'private',
+    channel: 'staff',
     messages: [],
   });
   assert.equal((await second).nextPage, undefined);
@@ -192,13 +193,13 @@ test('an empty delta reuses only the checkpoint from its matching incremental qu
     const h = harness();
     h.session.retry();
     const transport = h.online(false);
-    const reading = h.session.readHistory({ channel: 'private', targetUuid: PEER, ...cursor });
+    const reading = h.session.readHistory({ channel: 'public', ...cursor });
     const request = JSON.parse(transport.sent[0]);
     assert.equal(request.since, cursor.page ? undefined : cursor.since);
     transport.receive({ type: 'historyCurrent', requestId: request.requestId });
     if (cursor.since === since && !cursor.page) {
       assert.deepEqual(await reading, {
-        type: 'history', requestId: request.requestId, channel: 'private', messages: [], reset: false, checkpoint: since,
+        type: 'history', requestId: request.requestId, channel: 'public', messages: [], reset: false, checkpoint: since,
       });
     } else {
       await assert.rejects(reading, /invalid_response/);
@@ -235,8 +236,7 @@ test('history never exposes another private conversation or staff content after 
     h.session.retry();
     const transport = h.online(true);
     const reading = h.session.readHistory({
-      channel: downgrade ? 'staff' : 'private',
-      targetUuid: downgrade ? undefined : PEER,
+      channel: downgrade ? 'staff' : 'public',
     });
     const rejected = assert.rejects(reading, downgrade ? /staff_required/ : /invalid_response/);
     const request = JSON.parse(transport.sent[0] ?? '{}');
@@ -244,7 +244,7 @@ test('history never exposes another private conversation or staff content after 
     transport.receive({
       type: 'history',
       requestId: request.requestId,
-      channel: downgrade ? 'staff' : 'private',
+      channel: downgrade ? 'staff' : 'public',
       messages: [
         message(
           downgrade
@@ -264,6 +264,7 @@ test('history failures and late timed-out pages preserve the live connection and
   const h = harness();
   h.session.retry();
   const transport = h.online(false);
+  await until(() => h.clock.timers.size === 1);
   const reading = h.session.readHistory({ channel: 'public' });
   const rejected = assert.rejects(reading, /history_unavailable/);
   const request = JSON.parse(transport.sent[0] ?? '{}');
@@ -276,7 +277,7 @@ test('history failures and late timed-out pages preserve the live connection and
     messages: [],
   });
   assert.equal(h.state().status, 'online');
-  const pending = h.session.readHistory({ channel: 'private' });
+  const pending = h.session.readHistory({ channel: 'public' });
   const queued = h.session.readHistory({ channel: 'public' });
   const canceled = Promise.all([
     assert.rejects(pending, /connection_failed/),
@@ -288,12 +289,25 @@ test('history failures and late timed-out pages preserve the live connection and
 });
 
 test('chat authorization with a missing scope stops before making an HTTP request', async (t) => {
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }));
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ok:true}));
   await assert.rejects(
-    authorizeChat('a'.repeat(32), 'test-public-key', new AbortController().signal, ''),
+    authorizeChat('a'.repeat(43), 'test-channel-binding', new AbortController().signal, ''),
     /invalid_chat_scope/,
   );
   assert.equal(request.mock.callCount(), 0);
+});
+
+test('network recovery uses the socket owner’s global event target and releases its listener', () => {
+  let recoveries = 0;
+  const unsubscribe = browserChatEnvironment(chatScope).subscribeOnline!(() => recoveries++);
+  try {
+    globalThis.dispatchEvent(new Event('online'));
+    assert.equal(recoveries, 1);
+  } finally {
+    unsubscribe();
+  }
+  globalThis.dispatchEvent(new Event('online'));
+  assert.equal(recoveries, 1);
 });
 
 test('a late HTTP error body cannot stop a replacement chat connection', async () => {
@@ -308,11 +322,12 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
     assert.equal(input, '/api/chat/connect');
     assert.equal(init?.method, 'POST');
     assert.deepEqual(JSON.parse(String(init?.body)), {
-      connectionId: 'a'.repeat(32),
-      clientPublicKey: 'test-public-key',
+      type: 'authorize',
+      connectionId: 'a'.repeat(43),
+      channelBinding: 'test-channel-binding',
       chatScope,
     });
-    if (++requests > 1) return new Response(null, { status: 200 });
+    if (++requests > 1) return Response.json({ok:true});
     const response = new Response(null, { status: 401 });
     Object.defineProperty(response, 'json', {
       value: () => {
@@ -346,9 +361,9 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
 
 test('a rate-limited reconnect waits for the cooldown and restores history access automatically', async (t) => {
   const responses = [
-    Response.json({ ok: true }),
+    Response.json({ok:true}),
     Response.json({ error: 'rate_limited', retryAfterSeconds: 42 }, { status: 429 }),
-    Response.json({ ok: true }),
+    Response.json({ok:true}),
   ];
   t.mock.method(globalThis, 'fetch', async () => {
     const response = responses.shift();
@@ -376,7 +391,7 @@ test('a rate-limited reconnect waits for the cooldown and restores history acces
   assert.equal(h.transports.length, 3);
   h.online();
   assert.equal(h.session.hasHistory, true);
-  assert.equal(responses.length, 0);
+  await until(() => responses.length === 0);
   assert.equal(h.refreshes(), 0);
 });
 
@@ -403,7 +418,7 @@ test('recovery honors a live cooldown and can reconnect when its timer has been 
   assert.equal(h.transports.length, 2);
 });
 
-test('a stalled authorization response is aborted and the next attempt can connect', (t) => {
+test('a stalled authorization response is aborted and the next attempt can connect', async (t) => {
   let stalled: AbortSignal | undefined;
   const h = harness(async (_id, _key, signal) => {
     if (stalled) return { ok: true };
@@ -413,6 +428,7 @@ test('a stalled authorization response is aborted and the next attempt can conne
   t.after(() => h.session.stop());
   h.session.retry();
   const first = h.hello();
+  await until(() => stalled !== undefined);
   h.clock.advance(8000);
   assert.equal(stalled?.aborted, true);
   assert.equal(first.readyState, 'closed');
@@ -422,7 +438,7 @@ test('a stalled authorization response is aborted and the next attempt can conne
   assert.equal(h.state().status, 'online');
 });
 
-test('restored connectivity replaces a stale socket or pending handshake immediately', (t) => {
+test('restored connectivity replaces a stale socket or pending handshake immediately', async (t) => {
   for (const authorized of [false, true]) {
     const h = harness();
     t.after(() => h.session.stop());
@@ -438,6 +454,7 @@ test('restored connectivity replaces a stale socket or pending handshake immedia
     assert.equal(h.state().status, 'reconnecting');
     h.online();
     assert.equal(h.state().status, 'online');
+    await until(() => h.clock.timers.size === 1);
     h.clock.advance(16_000);
     assert.equal(h.transports.length, 2);
 
@@ -462,7 +479,7 @@ test('restored connectivity restarts backoff at the shortest delay', (t) => {
   assert.equal(h.transports.length, 4);
 });
 
-test('manual retry aborts stalled authorization and preserves an authorized connection', (t) => {
+test('manual retry aborts stalled authorization and preserves an authorized connection', async (t) => {
   let stalled: AbortSignal | undefined;
   const h = harness(async (_id, _key, signal) => {
     if (stalled) return { ok: true };
@@ -472,6 +489,7 @@ test('manual retry aborts stalled authorization and preserves an authorized conn
   t.after(() => h.session.stop());
   h.session.retry();
   const first = h.hello();
+  await until(() => stalled !== undefined);
   h.session.retry();
   assert.equal(first.readyState, 'closed');
   assert.equal(stalled?.aborted, true);
@@ -484,7 +502,7 @@ test('manual retry aborts stalled authorization and preserves an authorized conn
   assert.equal(h.session.hasHistory, true);
 });
 
-test('sending requires an authorized identity, current permissions, an online recipient and capacity', () => {
+test('sending requires an authorized identity, current permissions, an online recipient and capacity', async () => {
   const h = harness();
   try {
     h.session.retry();
@@ -499,6 +517,7 @@ test('sending requires an authorized identity, current permissions, an online re
       ok: false,
       error: 'invalid_message',
     });
+    await Promise.resolve();
     const destination = { channel: 'private', targetUuid: PEER, name: 'Alex' } as const;
     assert.deepEqual(h.session.send(destination, 'Private'), {
       ok: false,
@@ -506,22 +525,37 @@ test('sending requires an authorized identity, current permissions, an online re
     });
     transport.receive({
       type: 'presence',
-      players: [{ playerUuid: PEER, name: 'Alex', game: true, webConnections: 0 }],
+      players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }],
       staffPlayers: [],
     });
+    assert.deepEqual(h.session.send(destination, 'Private'), { ok: false, error: 'private_web_offline' });
+    assert.equal(transport.sent.length, 0);
+    const consent = { sender: '', target: PEER };
     transport.bufferedAmount = 16 * 1024 + 1;
-    assert.deepEqual(h.session.send(destination, 'Private'), { ok: false, error: 'chat_busy' });
+    assert.deepEqual(h.session.send(destination, 'Private', undefined, consent), {
+      ok: false,
+      error: 'chat_busy',
+    });
     transport.bufferedAmount = 0;
-    const result = h.session.send(destination, '  Private  ');
+    const result = h.session.send(destination, '  Private  ', undefined, consent);
     assert.ok(result.ok);
     assert.equal(result.text, 'Private');
     assert.deepEqual(JSON.parse(transport.sent[0]), {
-      type: 'send',
+      type: 'privateGamePrepare',
       requestId: result.requestId,
-      channel: 'private',
       targetUuid: PEER,
-      text: 'Private',
+      sessions: consent,
     });
+    transport.receive({
+      type: 'presence',
+      players: [{ playerUuid: PEER, name: 'Alex', gameSession: OTHER, webConnections: 0 }],
+      staffPlayers: [],
+    });
+    assert.deepEqual(h.session.send(destination, 'After relog', undefined, consent), {
+      ok: false,
+      error: 'private_required',
+    });
+    assert.equal(transport.sent.length, 1);
   } finally {
     h.session.stop();
   }
@@ -597,11 +631,12 @@ test('a revoked identity stops automatic retries while its cleanup guard survive
   }
 });
 
-test('accepted, rejected and echoed sends cancel their deadlines while unconfirmed sends become unknown', () => {
+test('accepted, rejected and echoed sends cancel their deadlines while unconfirmed sends become unknown', async () => {
   const h = harness();
   try {
     h.session.retry();
     const transport = h.online();
+    await until(() => h.clock.timers.size === 1);
     const sent = ['Accepted', 'Rejected', 'Echoed', 'Unconfirmed'].map((text) =>
       h.session.send({ channel: 'public' }, text),
     );
@@ -633,6 +668,7 @@ test('stopping aborts authorization and cancels retries, watchdogs and outstandi
   });
   h.session.retry();
   const transport = h.online();
+  await until(() => authorizationSignal !== undefined);
   const guard = h.events[0].current;
   assert.ok(h.session.send({ channel: 'public' }, 'Pending').ok);
   assert.equal(authorizationSignal?.aborted, false);
@@ -761,8 +797,8 @@ test('presence deltas retain server order and recover a missing revision through
   const h = harness();
   h.session.retry();
   const transport = h.online(true);
-  const self = {playerUuid:OWNER,name:'Owner',game:false,webConnections:1};
-  const peer = {playerUuid:PEER,name:'é',game:true,webConnections:0};
+  const self = {playerUuid:OWNER,name:'Owner',webConnections:1};
+  const peer = {playerUuid:PEER,name:'é',gameSession:PEER,webConnections:0};
   transport.receive({type:'presence',players:[self,peer],staffPlayers:[PEER],revision:1});
   transport.receive({type:'presenceDelta',base:1,revision:2,upsert:[{index:0,player:{...peer,name:'A'}}],remove:[]});
   assert.deepEqual(h.events.at(-1)?.event, {type:'presence',players:[{...peer,name:'A'},self],staffPlayers:[PEER]});
@@ -774,25 +810,23 @@ test('presence deltas retain server order and recover a missing revision through
   h.session.stop();
 });
 
-test('resuming three cached channels shares one request and keeps changed, quiet and denied replies separate', async () => {
+test('resuming both archived channels shares one request and keeps changed and denied replies separate', async () => {
   const h = harness();
   h.session.retry();
   const socket = h.online(true);
   const cursor = 'a'.repeat(91);
-  const [changed, quiet, denied] = h.session.readHistories([
-    { channel: 'public', since: cursor }, { channel: 'private', since: cursor }, { channel: 'staff', since: cursor },
+  const [changed, denied] = h.session.readHistories([
+    { channel: 'public', since: cursor }, { channel: 'staff', since: cursor },
   ]);
   const failure = assert.rejects(denied, /staff_required/);
   assert.equal(socket.sent.length, 1);
   const batch = JSON.parse(socket.sent[0]);
-  assert.deepEqual(batch.positions, { public: cursor, private: cursor, staff: cursor });
+  assert.deepEqual(batch.positions, { public: cursor, staff: cursor });
   assert.equal(batch.type, 'resume');
   socket.receive({ type: 'history', channel: 'public', requestId: batch.requestId + '-public',
     messages: [message({ id: 'new' })], checkpoint: 'b'.repeat(91), reset: false });
   socket.receive({ type: 'error', requestId: batch.requestId + '-staff', error: 'staff_required' });
-  socket.receive({ type: 'historyCurrent', requestId: batch.requestId, channels: ['private'] });
   assert.equal((await changed).messages[0].id, 'new');
-  assert.equal((await quiet).checkpoint, cursor);
   await failure;
   assert.equal(socket.sent.length, 1);
   h.session.stop();
@@ -804,27 +838,28 @@ test('grouped replies reject unknown channels and discard only revoked staff his
     h.session.retry();
     const socket = h.online(true);
     const since = 'a'.repeat(91);
-    const pages = h.session.readHistories([{ channel: 'private', since }, { channel: 'staff', since }]);
+    const pages = h.session.readHistories([{ channel: 'public', since }, { channel: 'staff', since }]);
     const staffDenied = assert.rejects(pages[1]);
-    const privateResult = demote ? pages[0].then(page => assert.equal(page.checkpoint, since)) : assert.rejects(pages[0]);
+    const publicResult = demote ? pages[0].then(page => assert.equal(page.checkpoint, since)) : assert.rejects(pages[0]);
     if (demote) socket.receive({ type: 'lease', validForMs: 60_000, staff: false });
     socket.receive({ type: 'historyCurrent', requestId: JSON.parse(socket.sent[0]).requestId,
-      channels: ['private', demote ? 'staff' : 'public'] });
-    await Promise.all([privateResult, staffDenied]);
+      channels: ['public', demote ? 'staff' : 'private'] });
+    await Promise.all([publicResult, staffDenied]);
     if (demote) assert.deepEqual(h.session.access, {owner: OWNER, staff: false});
     else assert.equal(h.state().status, 'online');
     h.session.stop();
   }
 });
 
-test('an ambiguous private send can be confirmed after its recipient went offline without resending its text', () => {
+test('reconnecting only requests receipts for archived channels', async () => {
   const h = harness();
   h.session.retry();
   const first = h.online(true);
   first.receive({
-    type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', game: true, webConnections: 0 }], staffPlayers: [],
+    type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }], staffPlayers: [],
   });
-  const privateSend = h.session.send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'only once');
+  await Promise.resolve();
+  const privateSend = h.session.send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'only once', undefined, {sender:'', target:PEER});
   const missing = h.session.send({ channel: 'public' }, 'uncertain');
   const restricted = h.session.send({ channel: 'staff' }, 'staff only');
   assert.ok(privateSend.ok && missing.ok && restricted.ok);
@@ -832,11 +867,11 @@ test('an ambiguous private send can be confirmed after its recipient went offlin
   h.session.recover();
   const second = h.online(false);
   assert.deepEqual(second.sent.map(line => JSON.parse(line)), [
-    { type: 'receipts', requestIds: [privateSend.requestId, missing.requestId] },
+    { type: 'receipts', requestIds: [missing.requestId] },
   ]);
-  second.receive({ type: 'receipts', items: [{ requestId: privateSend.requestId, messageId: 'committed' }] });
+  second.receive({ type: 'receipts', items: [{ requestId: missing.requestId, messageId: 'committed' }] });
   assert.deepEqual(h.events.filter(({event}) => event.type === 'accepted').map(({event}) => event), [
-    { type: 'accepted', requestId: privateSend.requestId, messageId: 'committed' },
+    { type: 'accepted', requestId: missing.requestId, messageId: 'committed' },
   ]);
   assert.equal(h.events.some(({event}) => event.type === 'error'), false);
   second.close();
@@ -852,11 +887,11 @@ test('a cancelled history query releases the channel immediately without releasi
   const controller = new AbortController();
   const cancelled = h.session.readHistory({ channel: 'public' }, controller.signal);
   const replacement = h.session.readHistory({ channel: 'public' });
-  const other = h.session.readHistory({ channel: 'private' });
-  assert.deepEqual(socket.sent.map(line => JSON.parse(line).channel), ['public', 'private']);
+  const other = h.session.readHistory({ channel: 'staff' });
+  assert.deepEqual(socket.sent.map(line => JSON.parse(line).channel), ['public', 'staff']);
   controller.abort();
   await assert.rejects(cancelled, /history_unavailable/);
-  assert.deepEqual(socket.sent.map(line => JSON.parse(line).channel), ['public', 'private', 'public']);
+  assert.deepEqual(socket.sent.map(line => JSON.parse(line).channel), ['public', 'staff', 'public']);
   for (const line of socket.sent) {
     const { channel, requestId } = JSON.parse(line);
     socket.receive({ type: 'history', channel, requestId, messages: [] });
@@ -870,7 +905,7 @@ test('a page cannot advance its checkpoint before FIN or survive a trailing stre
   for (const ending of ['fin', 'reset', 'duplicate'] as const) {
     const h = harness();
     h.session.retry();
-    const socket = h.online();
+    const socket = h.online(true);
     const end = Promise.withResolvers<void>();
     const since = 'a'.repeat(91);
     socket.history = async (request, _signal, receive) => {
@@ -900,13 +935,13 @@ test('a server-busy channel retries alone after backoff and the wait is cancella
   for (const cancelWait of [true, false]) {
     const h = harness();
     h.session.retry();
-    const socket = h.online();
+    const socket = h.online(true);
     const controller = new AbortController();
     const since = 'a'.repeat(91);
-    const [quiet, busy] = h.session.readHistories([{channel: 'public', since}, {channel: 'private', since}], controller.signal);
+    const [quiet, busy] = h.session.readHistories([{channel: 'public', since}, {channel: 'staff', since}], controller.signal);
     const first = JSON.parse(socket.sent[0]);
     socket.receive({ type: 'historyCurrent', requestId: first.requestId, channels: ['public'] });
-    socket.receive({ type: 'error', requestId: first.requestId + '-private', error: 'chat_busy' });
+    socket.receive({ type: 'error', requestId: first.requestId + '-staff', error: 'chat_busy' });
     assert.equal((await quiet).checkpoint, since);
     h.clock.advance(999);
     assert.equal(socket.sent.length, 1);
@@ -917,8 +952,8 @@ test('a server-busy channel retries alone after backoff and the wait is cancella
       assert.equal(socket.sent.length, 1);
     } else {
       h.clock.advance(1);
-      assert.deepEqual(JSON.parse(socket.sent[1]), { type: 'resume', requestId: first.requestId, positions: { private: since } });
-      socket.receive({ type: 'historyCurrent', requestId: first.requestId, channels: ['private'] });
+      assert.deepEqual(JSON.parse(socket.sent[1]), { type: 'resume', requestId: first.requestId, positions: { staff: since } });
+      socket.receive({ type: 'historyCurrent', requestId: first.requestId, channels: ['staff'] });
       assert.equal((await busy).checkpoint, since);
     }
     h.session.stop();
@@ -942,4 +977,18 @@ test('a busy reconnect receipt lookup retries only its original unresolved IDs',
   assert.equal(h.events.some(({event}) => event.type === 'error'), false);
   h.session.stop();
   assert.equal(h.clock.timers.size, 0);
+});
+
+
+test('a web-only conversation rejects ordinary private frames and a relay-supplied encryption badge', () => {
+  const h = harness();
+  h.session.retry();
+  const socket = h.online();
+  const dm = message({channel:'private',targetUuid:OWNER,source:{kind:'web'}});
+  socket.receive({type:'message',message:dm});
+  assert.ok(h.events.some(({event}) => event.type === 'error' && event.error === 'private_required'));
+  assert.ok(!h.events.some(({event}) => event.type === 'message'));
+  socket.receive({type:'message',message:{...dm,encrypted:true}});
+  assert.equal(h.state().error,'invalid_response');
+  h.session.stop();
 });

@@ -16,8 +16,8 @@ type PendingRead = {
 };
 type PortReads = Map<number, () => void>;
 
-function queryKey({ channel, targetUuid, since, page }: ChatHistoryQuery) {
-  return JSON.stringify([channel, targetUuid, page ? undefined : since, page]);
+function queryKey({ channel, since, page }: ChatHistoryQuery) {
+  return JSON.stringify([channel, page ? undefined : since, page]);
 }
 
 /** All ports on this worker belong to one verified website login. */
@@ -113,7 +113,7 @@ export class SharedChatHost {
         break;
       case 'cancel': this.ports.get(port)?.get(cmd.id)?.(); break;
       case 'send': {
-        const sent = session.send(cmd.destination, cmd.text, cmd.requestId);
+        const sent = session.send(cmd.destination, cmd.text, cmd.requestId, cmd.game);
         if (!sent.ok) postUpdate(port, { type: 'event', event: {
           type: 'error', requestId: cmd.requestId, error: sent.error ?? 'connection_failed',
         } });

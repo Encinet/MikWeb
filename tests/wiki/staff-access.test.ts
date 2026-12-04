@@ -22,6 +22,7 @@ mock.module('next/headers', () => ({
 const { staffWikiRequest } = await import('@/modules/wiki/server/staff-wiki-request');
 
 const account: AuthAccount = {
+  chatScope: 'a'.repeat(64),
   playerUuid: 'wiki-staff-player',
   currentName: 'Staff',
   role: 'moderator',
@@ -39,8 +40,8 @@ function request(locale = 'zh-CN', origin = 'https://example.test') {
 
 test('staff endpoint verifies the real session and rejects public roles, forged claims, and failed verification', async () => {
   const originalFetch = globalThis.fetch;
-  const originalSecret = process.env.MIKWEB_AUTH_CLIENT_SECRET;
-  process.env.MIKWEB_AUTH_CLIENT_SECRET = 'wiki-test-secret';
+  const originalToken = process.env.MIKWEB_TO_MIKDATA_TOKEN;
+  process.env.MIKWEB_TO_MIKDATA_TOKEN = 'wiki-test-secret';
   let upstreamPayload: unknown = { authenticated: false };
   let upstreamStatus = 200;
   let requests = 0;
@@ -94,7 +95,7 @@ test('staff endpoint verifies the real session and rejects public roles, forged 
     assert.equal(requests, before);
   } finally {
     globalThis.fetch = originalFetch;
-    if (originalSecret === undefined) delete process.env.MIKWEB_AUTH_CLIENT_SECRET;
-    else process.env.MIKWEB_AUTH_CLIENT_SECRET = originalSecret;
+    if (originalToken === undefined) delete process.env.MIKWEB_TO_MIKDATA_TOKEN;
+    else process.env.MIKWEB_TO_MIKDATA_TOKEN = originalToken;
   }
 });

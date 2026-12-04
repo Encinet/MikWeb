@@ -18,6 +18,7 @@ const account: AuthAccount = {
   currentName: 'Staff',
   role: 'moderator',
   passkeyCount: 1,
+  chatScope: 'a'.repeat(64),
 };
 
 function authState(current: AuthAccount | null, verified = true): AuthState {

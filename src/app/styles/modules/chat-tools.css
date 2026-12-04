@@ -365,6 +365,40 @@
   unicode-bidi: plaintext;
   overflow-wrap: anywhere;
 }
+.chat-message__translation {
+  max-inline-size: 72ch;
+  margin: 0.2rem 0 0.25rem;
+  padding-inline-start: 0.55rem;
+  border-inline-start: 2px solid var(--chat-line);
+  color: var(--theme-text-muted-strong);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-translation-source {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.3rem;
+  font-size: 0.875rem;
+  color: var(--theme-text-muted-strong);
+}
+.chat-translation-source > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.chat-translation-source select {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--chat-line);
+  border-radius: 0.5rem;
+  background: var(--chat-soft);
+  color: var(--theme-text-primary);
+  font-size: 1rem;
+}
 .chat-message__line:focus-visible,
 .chat-activity-group > summary:focus-visible,
 .chat-activity-line:focus-visible {

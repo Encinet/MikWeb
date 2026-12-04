@@ -80,6 +80,7 @@ test('session verification and logout work without AbortSignal.timeout', async (
         ? Response.json({
             authenticated: true,
             account: {
+              chatScope: 'a'.repeat(64),
               playerUuid: OWNER,
               currentName: 'Player',
               role: 'default',

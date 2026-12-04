@@ -2,6 +2,7 @@ import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 
 import { SESSION_COOKIE_NAME } from './src/modules/auth/model/auth-cookies';
+import { authServiceUrl } from './src/modules/auth/server/auth-service-url';
 import { SITE_HOSTNAME } from './src/shared/config/site-config';
 import { routing } from './src/shared/i18n/routing';
 
@@ -21,23 +22,18 @@ const nextConfig: NextConfig = {
     return {
       beforeFiles: [
         {
-          source: '/api/chat/session',
-          missing: [{ type: 'cookie', key: SESSION_COOKIE_NAME }],
-          destination: '/api/auth/guest.json',
-        },
-        {
-          source: '/api/chat/session',
-          has: [{ type: 'cookie', key: SESSION_COOKIE_NAME }],
-          destination: 'https://data.mcmik.top/chat/session',
-        },
-        {
-          source: '/api/chat/connect',
-          destination: 'https://data.mcmik.top/chat/connect',
-        },
-        {
           source: '/api/auth/me',
           missing: [{ type: 'cookie', key: SESSION_COOKIE_NAME }],
           destination: '/api/auth/guest.json',
+        },
+        {
+          source: '/api/auth/me',
+          has: [{ type: 'cookie', key: SESSION_COOKIE_NAME }],
+          destination: authServiceUrl('/auth/session').href,
+        },
+        {
+          source: '/api/chat/connect',
+          destination: authServiceUrl('/chat/connect').href,
         },
       ],
       afterFiles: [
@@ -79,7 +75,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/api/chat/:action(session|connect)',
+        source: '/api/chat/connect',
         headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
       },
       {

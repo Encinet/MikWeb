@@ -1,6 +1,12 @@
 'use client';
 
-import { useLayoutEffect } from 'react';
+import { useSelectedLayoutSegment } from 'next/navigation';
+import { type ReactNode, useLayoutEffect } from 'react';
+
+/** Mount site navigation on the routes where visitors can use its links. */
+export function SiteNavigation({ children }: { children: ReactNode }) {
+  return useSelectedLayoutSegment() === 'chat' ? null : children;
+}
 
 export function FullscreenPage({ mode }: { mode: 'chat' | 'map' }) {
   useLayoutEffect(() => {

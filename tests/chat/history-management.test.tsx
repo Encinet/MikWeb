@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { NextIntlClientProvider } from 'next-intl';
+import { DEFAULT_NOTIFICATION_PREFERENCES } from '@/modules/chat/model/chat-notification-preferences';
 import { act, useState } from 'react';
 import type { HistoryCleanup, HistoryLease } from '@/modules/chat/lib/history/chat-history';
 import {
@@ -77,7 +78,14 @@ function Harness() {
             return true;
           },
         }}
-        notifications={{ status: 'off', busy: false, toggle: async () => {} }}
+        notifications={{
+          status: 'off',
+          busy: false,
+          toggle: async () => {},
+          preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+          preferencesError: false,
+          updatePreferences: () => {},
+        }}
         appearance={null}
         preferences={emptyChatWorkspace().preferences}
         onPreferenceChange={() => {}}

@@ -6,7 +6,7 @@ import { act } from 'react';
 
 import { isMemberRole, isStaffRole } from '@/modules/auth/model/auth-access';
 import { AuthProvider } from '@/modules/auth/model/auth-provider';
-import type { AuthAccount, AuthSession } from '@/modules/auth/model/auth-types';
+import type { AccountProfile, AuthAccount, AuthSession } from '@/modules/auth/model/auth-types';
 import { isAccountSecurityResponse, isAuthMeResponse } from '@/modules/auth/model/auth-validation';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import { ChatPage } from '@/modules/chat/ui/chat-page';
@@ -15,12 +15,14 @@ import messages from '../../messages/en.json';
 import { OWNER } from '../chat/fixtures';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
-const account: AuthAccount = {
+const profile: AccountProfile = {
   playerUuid: OWNER,
   currentName: 'Newcomer',
   role: 'default',
   passkeyCount: 0,
 };
+
+const account: AuthAccount = { ...profile, chatScope: 'a'.repeat(64) };
 
 function AuthStateProbe() {
   const state = useAuth();
@@ -57,7 +59,7 @@ test('newcomers can load their account security response', () => {
     absoluteExpiresAt: '2027-02-03T00:00:00.000Z',
     authMethod: 'minecraft-challenge',
   };
-  assert.ok(isAccountSecurityResponse({ account, session, sessions: [session], passkeys: [] }));
+  assert.ok(isAccountSecurityResponse({ account: profile, session, sessions: [session], passkeys: [] }));
 });
 
 test('chat session refresh accepts default accounts and keeps the authenticated navigation state', async () => {
@@ -65,12 +67,12 @@ test('chat session refresh accepts default accounts and keeps the authenticated 
   const previousFetch = globalThis.fetch;
   let requests = 0;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
-    assert.equal(input, '/api/chat/session');
+    assert.equal(input, '/api/auth/me');
     assert.equal(init?.method ?? 'GET', 'GET');
     requests++;
     return Response.json({
       authenticated: true,
-      account: { ...account, chatScope: 'a'.repeat(43) },
+      account,
     });
   }, previousFetch);
   try {
@@ -96,8 +98,8 @@ test('chat session refresh rejects an authenticated response without a chat scop
   const environment = createBrowserEnvironment();
   const previousFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
-    assert.equal(input, '/api/chat/session');
-    return Response.json({ authenticated: true, account });
+    assert.equal(input, '/api/auth/me');
+    return Response.json({ authenticated: true, account: profile });
   }, previousFetch);
   try {
     await act(async () => {
@@ -116,15 +118,13 @@ test('chat session refresh rejects an authenticated response without a chat scop
   }
 });
 
-test('navigating to chat refreshes a profile without a chat scope', async () => {
+test('navigating to chat reuses the session verified on the preceding page', async () => {
   const environment = createBrowserEnvironment();
   const previousFetch = globalThis.fetch;
   const requests: RequestInfo[] = [];
   globalThis.fetch = Object.assign(async (input: RequestInfo) => {
     requests.push(input);
-    return input === '/api/chat/session'
-      ? Response.json({ authenticated: false })
-      : Response.json({ authenticated: true, account });
+    return Response.json({ authenticated: true, account });
   }, previousFetch);
   const render = (chat: boolean) =>
     act(async () => {
@@ -143,8 +143,8 @@ test('navigating to chat refreshes a profile without a chat scope', async () => 
     assert.equal(environment.container.querySelector('output')?.dataset.authenticated, 'true');
     environment.window.history.pushState(null, '', '/en/chat');
     await render(true);
-    assert.deepEqual(requests, ['/api/auth/me', '/api/chat/session']);
-    assert.equal(environment.container.querySelector('output')?.dataset.authenticated, 'false');
+    assert.deepEqual(requests, ['/api/auth/me']);
+    assert.equal(environment.container.querySelector('output')?.dataset.authenticated, 'true');
   } finally {
     await environment.close();
     globalThis.fetch = previousFetch;

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { isStaffRole } from '@/modules/auth/model/auth-access';
-import { isChatScope } from '@/modules/auth/model/auth-validation';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import type { ChatHistoryQuery, ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
@@ -31,7 +30,7 @@ import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { isTerminalChatClose } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import { acceptChatDelivery, unconfirmedChatDeliveries } from '@/modules/chat/model/chat-delivery';
-import type { ChatDestination } from '@/modules/chat/model/chat-destination';
+import type { ChatDestination, ChatGameSessions } from '@/modules/chat/model/chat-destination';
 import type {
   ChatAccess,
   ChatMessage,
@@ -532,7 +531,7 @@ export function useWebChat() {
     setStorageFailed(false);
     allowedStaff.current = false;
     setStaff(false);
-    if (!owner || !verified || !isChatScope(chatScope)) return;
+    if (!owner || !verified || !chatScope) return;
     historyOwner.current = owner;
     const activeSession = createPageChat(owner, chatScope, {
       onConnection: setConnection,
@@ -615,7 +614,7 @@ export function useWebChat() {
             const history = lease.current;
             if (history?.persist) {
               const write = activeSession.persistLive?.(history, record) ?? saveHistory(history, record);
-              (liveProgress.current[record.channel] ??= new ChatLiveProgress()).track(write);
+              if (record.channel !== 'private') (liveProgress.current[record.channel] ??= new ChatLiveProgress()).track(write);
               void write
                 .then(() => refreshUnread(history, messageConversation(record, owner)))
                 .catch((error) => historyError(error, current));
@@ -712,7 +711,7 @@ export function useWebChat() {
             historicalIds.current.add(message.id);
           else historicalIds.current.delete(message.id);
         }
-        for (const channel of ['public', 'private', 'staff'] as const) {
+        for (const channel of ['public', 'staff'] as const) {
           if (!serverPages.current[channel]?.loading)
             syncPositions.current[channel] = snapshot.syncPositions[channel];
         }
@@ -792,9 +791,9 @@ export function useWebChat() {
   }, [owner, verified, accountStaff, applyPermissions]);
 
   const send = useCallback(
-    (destination: ChatDestination, text: string, retryId?: string): boolean => {
+    (destination: ChatDestination, text: string, retryId?: string, game?: ChatGameSessions): boolean => {
       if (historyAccess.current !== 'ready') return false;
-      const result = session.current?.send(destination, text, retryId);
+      const result = session.current?.send(destination, text, retryId, game);
       if (!result?.ok) {
         if (result?.error) setError(result.error);
         return false;

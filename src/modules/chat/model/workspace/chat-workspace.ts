@@ -31,6 +31,7 @@ const preferencesSchema = z.object({
   density: z.enum(['comfortable', 'compact']).catch('comfortable'),
   showActivity: z.boolean().catch(true),
   membersVisible: z.boolean().catch(false),
+  saveEncrypted: z.boolean().optional(),
 });
 const workspaceSchema = z.object({
   drafts: z.record(conversationKey, draftSchema),

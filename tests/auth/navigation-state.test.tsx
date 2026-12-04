@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
+
 import {
   getAuthNavigationInitializationScript,
   rememberAuthNavigation,
@@ -12,12 +14,13 @@ import type { AuthState } from '@/modules/auth/model/auth-state-context';
 import type { AuthAccount } from '@/modules/auth/model/auth-types';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import { SiteHeaderAccount } from '@/site/header/ui/site-header-account';
+
 import messages from '../../messages/en.json';
 import { OWNER } from '../chat/fixtures';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 const account: AuthAccount = {
-  chatScope: 'a'.repeat(43),
+  chatScope: 'a'.repeat(64),
   playerUuid: OWNER,
   currentName: 'Player',
   role: 'member',
@@ -187,7 +190,7 @@ test('successful logout clears the hint and ignores an older in-flight verificat
     await env.mount();
     const response = deferredResponse();
     env.mockFetch(async (input) =>
-      input === '/api/chat/session' ? response.promise : new Response(null, { status: 204 }),
+      input === '/api/auth/me' ? response.promise : new Response(null, { status: 204 }),
     );
     let refresh!: Promise<AuthAccount | null>;
     await act(async () => {

@@ -164,6 +164,7 @@ test('storage snapshots partition compact UTF-8 message bytes by channel, player
 
 test('player cleanup removes both private directions and player activity while preserving other players, drafts, and channel scope', async () => {
   const lease = await syncHistoryAccount(OWNER);
+  await saveChatWorkspace(lease, {type: 'preferences', value: {saveEncrypted: true}});
   const cutoff = Date.now() - 60_000;
   const records = [
     message({ id: 'alex-public', createdAt: cutoff }),
@@ -208,15 +209,6 @@ test('player cleanup removes both private directions and player activity while p
     await saveHistory(lease, record);
     await saveHistory(next, record);
   }
-  const position = { checkpoint: 'A'.repeat(91) };
-  await saveHistorySync(
-    next,
-    'private',
-    records.filter((record) => record.channel === 'private'),
-    undefined,
-    position,
-    new Set(),
-  );
   assert.deepEqual(
     (await loadHistory(next)).messages.map((record) => record.id),
     ['alex-public', 'steve', 'alex-new'],
@@ -278,4 +270,20 @@ test('clearing a player also removes their activity and restores the latest surv
     ['survivor'],
   );
   assert.equal(snapshot.latest.find((record) => record.channel === 'public')?.id, 'survivor');
+});
+
+
+test('encrypted messages and private drafts stay out of IndexedDB until this device opts in', async () => {
+  const lease = await syncHistoryAccount(OWNER);
+  const dm = message({id:'sealed', channel:'private', targetUuid:OWNER, source:{kind:'web'}, encrypted:true});
+  const draft = {type:'draft' as const, key:`private:${PEER}`,text:'local only',at:Date.now()};
+  await saveChatWorkspace(lease, draft);
+  assert.equal(await saveHistory(lease, dm), false);
+  assert.deepEqual((await loadHistory(lease)).latest, []);
+  assert.deepEqual((await loadChatWorkspace(lease))?.drafts, {});
+  await saveChatWorkspace(lease, {type:'preferences',value:{saveEncrypted:true}});
+  await saveChatWorkspace(lease, draft);
+  assert.equal(await saveHistory(lease, dm), true);
+  assert.deepEqual((await loadHistory(lease)).messages, [dm]);
+  assert.equal((await loadChatWorkspace(lease))?.drafts[draft.key]?.text, draft.text);
 });

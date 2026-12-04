@@ -1,7 +1,7 @@
 import { isMemberRole } from '@/modules/auth/model/auth-access';
 import type {
+  AccountProfile,
   AccountSecurityResponse,
-  AuthAccount,
   AuthMeResponse,
   AuthPasskey,
   AuthSession,
@@ -9,13 +9,12 @@ import type {
 import { isRecord } from '@/shared/lib/is-record';
 
 export function isChatScope(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{64}$/.test(value);
 }
 
-export function isAuthAccount(value: unknown): value is AuthAccount {
+function isAccountProfile(value: unknown): value is AccountProfile {
   return (
     isRecord(value) &&
-    (value.chatScope === undefined || isChatScope(value.chatScope)) &&
     typeof value.playerUuid === 'string' &&
     typeof value.currentName === 'string' &&
     (value.role === 'default' || isMemberRole(value.role)) &&
@@ -29,7 +28,10 @@ export function isAuthMeResponse(value: unknown): value is AuthMeResponse {
   return (
     isRecord(value) &&
     typeof value.authenticated === 'boolean' &&
-    (!value.authenticated || isAuthAccount(value.account))
+    (!value.authenticated ||
+      (isAccountProfile(value.account) &&
+        'chatScope' in value.account &&
+        isChatScope(value.account.chatScope)))
   );
 }
 
@@ -60,7 +62,7 @@ export function isAuthPasskey(value: unknown): value is AuthPasskey {
 export function isAccountSecurityResponse(value: unknown): value is AccountSecurityResponse {
   return (
     isRecord(value) &&
-    isAuthAccount(value.account) &&
+    isAccountProfile(value.account) &&
     isAuthSession(value.session) &&
     Array.isArray(value.sessions) &&
     value.sessions.every(isAuthSession) &&

@@ -19,6 +19,7 @@ interface NotificationData {
   destination: ChatDestination;
   conversation: string;
   url: string;
+  order: string;
 }
 type NotificationRequest =
   | { type: 'account'; owner: string | null; staff: boolean }
@@ -28,10 +29,13 @@ type NotificationRequest =
   | (ChatView & {
       type: 'notify';
       id: string;
+      order: string;
       destination: ChatDestination;
       title: string;
       body: string;
       view: string;
+      backgroundOnly: boolean;
+      silent: boolean;
     });
 
 function isUuid(value: unknown): value is string {
@@ -75,9 +79,12 @@ function readRequest(value: unknown): NotificationRequest | null {
   if (
     value.type !== 'notify' ||
     !text(value.id, 128, 1) ||
+    !isUuid(value.order) ||
     !text(value.title, 256) ||
     !text(value.body, 256) ||
-    !isConversation(value.view)
+    !isConversation(value.view) ||
+    typeof value.backgroundOnly !== 'boolean' ||
+    typeof value.silent !== 'boolean'
   )
     return null;
   const destination = readChatDestination(value.destination);
@@ -86,15 +93,24 @@ function readRequest(value: unknown): NotificationRequest | null {
     type: 'notify',
     ...view,
     id: value.id,
+    order: value.order,
     destination,
     title: value.title,
     body: value.body,
     view: value.view,
+    backgroundOnly: value.backgroundOnly,
+    silent: value.silent,
   };
 }
 
 function readNotificationData(value: unknown): NotificationData | null {
-  if (!isRecord(value) || !isUuid(value.owner) || !text(value.url, 32) || !chatPath.test(value.url))
+  if (
+    !isRecord(value) ||
+    !isUuid(value.owner) ||
+    !isUuid(value.order) ||
+    !text(value.url, 32) ||
+    !chatPath.test(value.url)
+  )
     return null;
   const destination = readChatDestination(value.destination);
   if (!destination || destinationKey(destination) !== value.conversation) return null;
@@ -103,10 +119,13 @@ function readNotificationData(value: unknown): NotificationData | null {
     destination,
     conversation: destinationKey(destination),
     url: value.url,
+    order: value.order,
   };
 }
 const views = new Map<string, ChatView>();
 const seen = new Map<string, number>();
+const deliveries = new Map<string, Promise<void>>();
+const clears = new Map<string, Promise<void>>();
 let revision = 0;
 let policy: { owner: string | null; staff: boolean } | undefined;
 
@@ -169,10 +188,23 @@ worker.addEventListener('message', (event) => {
     event.waitUntil(closeUnreadableNotifications(client.id));
     return;
   }
-  if (data.type === 'clear' || data.type === 'release') {
-    if (data.type === 'clear') revision++;
-    if (data.type === 'release' && views.get(client.id)?.token === data.token)
-      views.delete(client.id);
+  if (data.type === 'clear') {
+    revision++;
+    const clearing = (clears.get(data.owner) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(async () => {
+        for (const notification of await worker.registration.getNotifications())
+          if (notification.data?.owner === data.owner) notification.close();
+      })
+      .finally(() => {
+        if (clears.get(data.owner) === clearing) clears.delete(data.owner);
+      });
+    clears.set(data.owner, clearing);
+    event.waitUntil(clearing);
+    return;
+  }
+  if (data.type === 'release') {
+    if (views.get(client.id)?.token === data.token) views.delete(client.id);
     event.waitUntil(
       (async () => {
         const windows = await worker.clients.matchAll({
@@ -181,10 +213,7 @@ worker.addEventListener('message', (event) => {
         });
         const liveIds = new Set(windows.map((window) => window.id));
         for (const id of views.keys()) if (!liveIds.has(id)) views.delete(id);
-        if (
-          data.type === 'clear' ||
-          ![...views.values()].some((view) => view.owner === data.owner)
-        ) {
+        if (![...views.values()].some((view) => view.owner === data.owner)) {
           for (const notification of await worker.registration.getNotifications())
             if (notification.data?.owner === data.owner) notification.close();
         }
@@ -210,45 +239,62 @@ worker.addEventListener('message', (event) => {
   seen.set(key, now);
   const oldest = seen.keys().next().value;
   if (seen.size > 256 && oldest) seen.delete(oldest);
+  const tag = `mik-chat:${data.owner}:${data.conversation}`;
   const expectedRevision = revision;
-  event.waitUntil(
-    (async () => {
+  const clearing = clears.get(data.owner);
+  // Serialize replacement of the same notification across messages and tabs.
+  const delivery = (deliveries.get(tag) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(async () => {
+      if (clearing) await clearing.catch(() => undefined);
+      if (expectedRevision !== revision || !currentNotification(data, client.id)) return;
       const windows = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
       const liveIds = new Set(windows.map((window) => window.id));
       for (const id of views.keys()) if (!liveIds.has(id)) views.delete(id);
       if (expectedRevision !== revision || !currentNotification(data, client.id)) return;
       if (
-        windows.some(
-          (window) =>
+        windows.some((window) => {
+          const focused = views.get(window.id);
+          return (
             window.focused &&
             window.visibilityState === 'visible' &&
-            views.get(window.id)?.owner === data.owner &&
-            views.get(window.id)?.conversation === data.conversation &&
-            permitted(data.owner, data.conversation, views.get(window.id)),
-        )
+            focused?.owner === data.owner &&
+            (data.backgroundOnly || focused.conversation === data.conversation) &&
+            permitted(data.owner, data.conversation, focused)
+          );
+        })
       )
         return;
-      if ((await worker.registration.getNotifications({ tag: `mik-chat:${key}` })).length) return;
+      const previous = await worker.registration.getNotifications({ tag });
+      const newer = previous.some((notification) => {
+        const shown = readNotificationData(notification.data);
+        return shown !== null && shown.order >= data.order;
+      });
+      if (newer) return;
       if (expectedRevision !== revision || !currentNotification(data, client.id)) return;
       await worker.registration.showNotification(data.title, {
         body: data.body,
         icon: SITE_NOTIFICATION_ICON_PATH,
-        tag: `mik-chat:${key}`,
+        tag,
+        silent: data.silent || undefined,
         data: {
           owner: data.owner,
           destination: data.destination,
           conversation: data.conversation,
           url: new URL(client.url).pathname,
+          order: data.order,
         },
       });
       if (expectedRevision !== revision || !currentNotification(data, client.id)) {
-        for (const notification of await worker.registration.getNotifications({
-          tag: `mik-chat:${key}`,
-        }))
+        for (const notification of await worker.registration.getNotifications({ tag }))
           notification.close();
       }
-    })(),
-  );
+    })
+    .finally(() => {
+      if (deliveries.get(tag) === delivery) deliveries.delete(tag);
+    });
+  deliveries.set(tag, delivery);
+  event.waitUntil(delivery);
 });
 
 worker.addEventListener('notificationclick', (event) => {

@@ -145,7 +145,8 @@ test('paging from a recent memory window has no gaps and can move forward withou
 });
 
 test('a backfill makes saved earlier pages available without resetting an open older window', async () => {
-  const conversation = `private:${PEER}`;
+  await setStaffHistoryPermission(OWNER, true);
+  const conversation = 'staff';
   await act(async () => browser.root.render(<Harness conversation={conversation} />));
   await until(() => !current.loading);
   assert.equal(current.hasMore, false);
@@ -153,14 +154,13 @@ test('a backfill makes saved earlier pages available without resetting an open o
   const records = Array.from({ length: 640 }, (_, index) =>
     message({
       id: `private-${index}`,
-      channel: 'private',
-      targetUuid: OWNER,
+      channel: 'staff',
       order: order(index + 1),
     }),
   );
   await saveHistorySync(
     lease,
-    'private',
+    'staff',
     records,
     undefined,
     { checkpoint: 'c'.repeat(91) },
@@ -178,13 +178,12 @@ test('a backfill makes saved earlier pages available without resetting an open o
   assert.equal(current.hasMore, false);
   const lateRecord = message({
     id: 'private-earliest',
-    channel: 'private',
-    targetUuid: OWNER,
+    channel: 'staff',
     order: order(0),
   });
   await saveHistorySync(
     lease,
-    'private',
+    'staff',
     [lateRecord],
     { checkpoint: 'c'.repeat(91) },
     { checkpoint: 'e'.repeat(91) },

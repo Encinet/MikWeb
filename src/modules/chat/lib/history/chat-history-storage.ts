@@ -4,7 +4,7 @@ import { readStoredMessage } from '@/modules/chat/lib/history/chat-history-codec
 import { openChatHistoryDatabase } from '@/modules/chat/lib/history/chat-history-database';
 import { historyMessagePlayer } from '@/modules/chat/lib/history/chat-history-player';
 import { mayReadMessage } from '@/modules/chat/model/chat-protocol';
-import type { HistoryChannel } from '@/modules/chat/model/history/chat-history-sync';
+import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 
 export const HISTORY_AGES = [30, 90, 365] as const;
 export type HistoryAge = 0 | (typeof HISTORY_AGES)[number];
@@ -18,14 +18,14 @@ export interface HistoryPlayerUsage extends HistoryUsage {
   latestAt: number;
 }
 interface HistoryUsageBucket extends HistoryUsage {
-  channel: HistoryChannel;
+  channel: ChatMessage['channel'];
   player: string | null;
   age: number;
 }
 export interface HistoryStorageReport extends HistoryUsage {
   oldestAt: number | null;
   latestAt: number | null;
-  channels: Record<HistoryChannel, HistoryUsage>;
+  channels: Record<ChatMessage['channel'], HistoryUsage>;
   players: HistoryPlayerUsage[];
   buckets: HistoryUsageBucket[];
 }
@@ -108,7 +108,7 @@ export async function readHistoryStorageReport(
           report.bytes += bytes;
           report.oldestAt = Math.min(report.oldestAt ?? message.createdAt, message.createdAt);
           report.latestAt = Math.max(report.latestAt ?? message.createdAt, message.createdAt);
-          const channel = report.channels[message.channel as HistoryChannel];
+          const channel = report.channels[message.channel as ChatMessage['channel']];
           channel.count++;
           channel.bytes += bytes;
           if (player) {
