@@ -626,7 +626,6 @@
     "readMarker": "Last read here",
     "jumpUnread": "First unread ({count})",
     "unreadCount": "{count, plural, one {# unread message} other {# unread messages}}",
-    "loadEarlier": "Earlier messages",
     "loadLater": "Load newer messages",
     "history": {
       "title": "History Sync",

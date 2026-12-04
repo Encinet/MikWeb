@@ -430,6 +430,10 @@ button.chat-icon-button:not(:disabled):active {
   height: 1px;
   background: color-mix(in srgb, var(--theme-accent-strong) 25%, transparent);
 }
+.chat-history-sentinel {
+  flex: none;
+  block-size: 1px;
+}
 .chat-history-more {
   align-self: center;
   min-height: 44px;

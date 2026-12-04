@@ -3,7 +3,7 @@
 import { HardDrive, Hash, MessageCircle, RotateCw, Server, Shield } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
@@ -31,6 +31,7 @@ import MinecraftAvatar from '@/modules/player/ui/minecraft-avatar';
 import { ProgressRing } from '@/shared/ui/feedback/loading-state';
 
 const PAGE_SIZE = 100;
+const EARLIER_PREFETCH_PX = 160;
 export interface ChatMessageJump {
   conversation: string;
   messageId: string | null;
@@ -111,7 +112,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       ),
     [messages, showActivity, revealedActivityId, jump?.messageId],
   );
-  const [startId, setStartId] = useState(() => {
+  const [startId, setStartId] = useState<string | null>(() => {
     const previous = scroll.initialView();
     const target =
       jump?.conversation === conversation ? jump.messageId : !previous ? unread?.firstId : null;
@@ -137,6 +138,8 @@ export const ChatMessageList = memo(function ChatMessageList({
     () => chatTimelineGroups(timeline, pending, owner, name, start, boundary),
     [timeline, pending, owner, name, start, boundary],
   );
+  const hasEarlier = start > 0 || Boolean(messages.length && hasMoreLocal && onLoadEarlier && !localFailed);
+  const earlierMarker = useRef<HTMLDivElement>(null);
   const previousTimeline = useRef<ChatMessage[] | null>(null);
   const mergePulseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [mergedActivityId, setMergedActivityId] = useState<string | null>(null);
@@ -176,9 +179,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     [],
   );
   const initial = useRef(true);
-  const pageAnchor = useRef<{ id: string; offset: number; direction: 'before' | 'after' } | null>(
-    null,
-  );
+  const pageAnchor = useRef<{
+    id?: string;
+    offset: number;
+    direction: 'before' | 'after';
+    scrollTop: number;
+    scrollHeight: number;
+  } | null>(null);
   const capturePageAnchor = (direction: 'before' | 'after') => {
     const root = scroll.log.current;
     if (!root) return;
@@ -191,15 +198,15 @@ export const ChatMessageList = memo(function ChatMessageList({
       );
     });
     const node = direction === 'before' ? nodes[0] : nodes.at(-1);
-    if (node?.dataset.chatMessage)
-      pageAnchor.current = {
-        id: node.dataset.chatMessage,
-        offset: node.getBoundingClientRect().top - bounds.top,
-        direction,
-      };
+    pageAnchor.current = {
+      id: node?.dataset.chatMessage,
+      offset: node ? node.getBoundingClientRect().top - bounds.top : 0,
+      direction,
+      scrollTop: root.scrollTop,
+      scrollHeight: root.scrollHeight,
+    };
   };
 
-  const prepend = useRef<{ top: number; height: number; start: number } | null>(null);
   const track = useChatReadTracker(
     scroll.log,
     (cursor) => onRead(conversation, cursor),
@@ -226,27 +233,16 @@ export const ChatMessageList = memo(function ChatMessageList({
     const root = scroll.log.current;
     const anchor = pageAnchor.current;
     if (root && anchor && !loadingLocal) {
-      if (anchor.direction === 'before' && start > 0) {
-        setStartId(timeline[0]?.id ?? null);
-        return;
-      }
-      const node = [...root.querySelectorAll<HTMLElement>('[data-chat-message]')].find(
+      const node = anchor.id && [...root.querySelectorAll<HTMLElement>('[data-chat-message]')].find(
         (node) => node.dataset.chatMessage === anchor.id,
       );
       if (node)
         root.scrollTop +=
           node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.offset;
+      else if (anchor.direction === 'before')
+        root.scrollTop = anchor.scrollTop + root.scrollHeight - anchor.scrollHeight;
       pageAnchor.current = null;
-      root.focus({ preventScroll: true });
-    }
-    if (
-      root &&
-      prepend.current &&
-      (prepend.current.start !== start || root.scrollHeight !== prepend.current.height)
-    ) {
-      finishChatRegrouping(root);
-      root.scrollTop = prepend.current.top + root.scrollHeight - prepend.current.height;
-      prepend.current = null;
+      if (anchor.direction === 'after') root.focus({ preventScroll: true });
     }
     if (initial.current && jump?.conversation !== conversation) {
       initial.current = false;
@@ -297,6 +293,30 @@ export const ChatMessageList = memo(function ChatMessageList({
     scroll.toMessage(localJump, true);
     setLocalJump(null);
   }, [localJump, timeline, start, scroll]);
+
+  const canLoadEarlier = hasEarlier && !loadingLocal && !paused && !jump && !localJump;
+  const loadEarlier = useEffectEvent(() => {
+    if (!canLoadEarlier) return;
+    capturePageAnchor('before');
+    if (start > 0) {
+      setStartId(timeline[Math.max(0, start - PAGE_SIZE)]?.id ?? null);
+    } else {
+      // Expose the prepended records even when the first visible ID stays in the window.
+      setStartId(null);
+      onLoadEarlier?.();
+    }
+  });
+  useEffect(() => {
+    const root = scroll.log.current;
+    const marker = earlierMarker.current;
+    if (!canLoadEarlier || !root || !marker) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadEarlier();
+    }, { root, rootMargin: `${EARLIER_PREFETCH_PX}px 0px 0px` });
+    observer.observe(marker);
+    return () => observer.disconnect();
+  }, [canLoadEarlier, scroll.log, start]);
+
   const RoomIcon =
     destination.channel === 'public'
       ? Hash
@@ -316,39 +336,26 @@ export const ChatMessageList = memo(function ChatMessageList({
         ref={scroll.attach}
         className="chat-log"
         role="log"
-        tabIndex={-1}
+        tabIndex={0}
         aria-label={title}
         aria-live={loading ? 'off' : 'polite'}
         aria-busy={loading}
         aria-relevant="additions text"
-        onScroll={scroll.onScroll}
+        onScroll={(event) => {
+          scroll.onScroll(event);
+          const anchor = pageAnchor.current;
+          if (anchor?.direction === 'before' && loadingLocal) {
+            const { scrollTop } = event.currentTarget;
+            anchor.offset += anchor.scrollTop - scrollTop;
+            anchor.scrollTop = scrollTop;
+          }
+        }}
         onPointerDownCapture={(event) => finishChatRegrouping(event.currentTarget)}
         onKeyDownCapture={(event) => finishChatRegrouping(event.currentTarget)}
         onContextMenuCapture={(event) => finishChatRegrouping(event.currentTarget)}
       >
         <div className="chat-log__content">
-          {start > 0 || hasMoreLocal ? (
-            <button
-              type="button"
-              className="chat-history-more"
-              disabled={loadingLocal}
-              onClick={() => {
-                if (start === 0) {
-                  capturePageAnchor('before');
-                  onLoadEarlier?.();
-                  return;
-                }
-                const root = scroll.log.current;
-                if (root) {
-                  finishChatRegrouping(root);
-                  prepend.current = { top: root.scrollTop, height: root.scrollHeight, start };
-                }
-                setStartId(timeline[Math.max(0, start - PAGE_SIZE)]?.id ?? null);
-              }}
-            >
-              {t('loadEarlier')}
-            </button>
-          ) : null}
+          {hasEarlier ? <div ref={earlierMarker} className="chat-history-sentinel" aria-hidden="true" /> : null}
           {localFailed ? (
             <ChatNotice icon={HardDrive} message={t('history.localFailed')}>
               <button

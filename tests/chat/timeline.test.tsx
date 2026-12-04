@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NextIntlClientProvider } from 'next-intl';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { destinationKey } from '@/modules/chat/model/chat-destination';
 import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
@@ -69,6 +69,76 @@ test('only groups of encrypted private messages show a lock', async () => {
       [encrypted, encrypted, undefined, undefined, encrypted],
     );
     assert.equal(document.querySelector('[data-delivery="sending"]')?.getAttribute('aria-describedby'), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('the top marker reveals earlier timeline rows before requesting older local history', async () => {
+  const browser = createBrowserEnvironment();
+  let enterTop: (() => void) | undefined;
+  globalThis.IntersectionObserver = class extends IntersectionObserver {
+    constructor(private callback: IntersectionObserverCallback, private options?: IntersectionObserverInit) {
+      super(callback, options);
+    }
+
+    override observe(target: Element) {
+      if (target.classList.contains('chat-history-sentinel')) {
+        assert.ok(this.options?.root === document.querySelector('.chat-log'));
+        enterTop = () => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this);
+      } else super.observe(target);
+    }
+  };
+  const destination = { channel: 'public' } as const;
+  const initial = Array.from({ length: 110 }, (_, index) =>
+    message({ id: `recent-${index}`, order: order(index + 2) }),
+  );
+  let archiveReads = 0;
+  function Timeline() {
+    const [messages, setMessages] = useState(initial);
+    return (
+      <ChatMessageList
+        conversation="public"
+        destination={destination}
+        title="Public"
+        owner={OWNER}
+        name="Owner"
+        messages={messages}
+        pending={[]}
+        jump={null}
+        paused={false}
+        scroll={useChatScroll('public')}
+        onRead={() => {}}
+        onRestore={() => {}}
+        onJumpComplete={() => {}}
+        onMention={() => {}}
+        onPrivate={() => {}}
+        showActivity
+        historyStatus="current"
+        hasMoreLocal={messages === initial}
+        onLoadEarlier={() => {
+          archiveReads++;
+          setMessages([message({ id: 'earliest', order: order(1) }), ...initial]);
+        }}
+      />
+    );
+  }
+  const firstId = () => document.querySelector<HTMLElement>('[data-chat-message]')?.dataset.chatMessage;
+  try {
+    await act(async () => browser.root.render(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
+        <Timeline />
+      </NextIntlClientProvider>,
+    ));
+    assert.equal(firstId(), 'recent-10');
+    assert.ok(enterTop);
+    await act(async () => enterTop?.());
+    assert.equal(firstId(), 'recent-0');
+    assert.equal(archiveReads, 0);
+    await act(async () => enterTop?.());
+    assert.equal(firstId(), 'earliest');
+    assert.equal(archiveReads, 1);
+    assert.equal(document.querySelector('.chat-history-sentinel'), null);
   } finally {
     await browser.close();
   }

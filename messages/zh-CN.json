@@ -626,7 +626,6 @@
     "readMarker": "上次读到这里",
     "jumpUnread": "首条未读（{count}）",
     "unreadCount": "{count, plural, other {# 条未读消息}}",
-    "loadEarlier": "查看更早消息",
     "loadLater": "加载较新消息",
     "history": {
       "title": "历史同步",
