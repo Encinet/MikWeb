@@ -49,6 +49,7 @@ export function ChatComposer({
   const privacyHintId = useId();
   const privacyControl = useRef<HTMLSpanElement>(null);
   const [privacyHintDismissed, setPrivacyHintDismissed] = useState(false);
+  const connected = connection.status === 'online';
   const hasPrivacy = Boolean(privacy);
   useEffect(() => {
     if (!hasPrivacy) return;
@@ -62,24 +63,27 @@ export function ChatComposer({
   }, [hasPrivacy]);
   const length = [...draft].length;
   const overLimit = length > CHAT_MESSAGE_MAX_LENGTH;
-  const connected = connection.status === 'online';
   const canSend = connected && available && Boolean(draft.trim()) && !overLimit;
   const limited = connection.error === 'rate_limited';
   const status = t(chatConnectionLabel(connection));
   const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
   const Icon = connected ? Send : limited ? Clock3 : RotateCw;
   const gameReadable = privacy?.gameReadable ?? false;
-  const privacyState = connected && gameReadable ? 'off'
-    : connected && privacy?.webAvailable ? 'on' : 'unavailable';
+  const privacyState =
+    connected && privacy?.webAvailable ? (gameReadable ? 'off' : 'on') : 'unavailable';
   const PrivacyIcon = privacyState === 'off' ? LockKeyholeOpen : LockKeyhole;
   const description = connected ? hint : (connectionMessage ?? status);
   const describedBy = description ? hintId : undefined;
+  const showDeliveryNotice = connected && privacy && !privacy.webAvailable && description;
   const placeholder = connected
     ? t('composePlaceholder', { channel: title })
     : t('messagePlaceholder');
   const actionError = error ?? (connection.status === 'error' ? connectionMessage : null);
   return (
     <div className="chat-compose-area">
+      <p id={hintId} className={showDeliveryNotice ? 'chat-compose-delivery' : 'sr-only'} role="status">
+        {description}
+      </p>
       <form
         className="chat-compose chat-input-surface"
         onSubmit={(event) => {
@@ -90,9 +94,6 @@ export function ChatComposer({
         <label htmlFor={composeId} className="sr-only">
           {t('composeLabel', { channel: title })}
         </label>
-        <span id={hintId} className="sr-only" role="status">
-          {description}
-        </span>
         <ChatMentionInput
           inputRef={inputRef}
           id={composeId}
@@ -126,16 +127,18 @@ export function ChatComposer({
                 className="chat-icon-button chat-compose-privacy"
                 data-state={privacyState}
                 aria-label={t('privateEncryption')}
-                aria-pressed={!gameReadable}
-                aria-describedby={privacyHintId}
-                disabled={!connected || !privacy.onToggle}
+                aria-pressed={privacyState === 'unavailable' ? undefined : !gameReadable}
+                aria-describedby={showDeliveryNotice ? hintId : privacyHintId}
+                disabled={privacyState === 'unavailable' || !privacy.onToggle}
                 onClick={privacy.onToggle}
               >
                 <PrivacyIcon size={20} aria-hidden="true" />
               </button>
-              <span id={privacyHintId} role="tooltip" className="chat-compose-privacy-hint">
-                <span>{description ?? t('privateEncrypted')}</span>
-              </span>
+              {!showDeliveryNotice ? (
+                <span id={privacyHintId} role="tooltip" className="chat-compose-privacy-hint">
+                  <span>{description ?? t('privateEncrypted')}</span>
+                </span>
+              ) : null}
             </span>
           ) : null}
           <button

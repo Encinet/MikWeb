@@ -51,3 +51,64 @@ test('a reconnect click keeps the draft when the button immediately becomes a su
     await browser.close();
   }
 });
+
+test('the private lock becomes unavailable when the recipient leaves web chat', async () => {
+  const browser = createBrowserEnvironment();
+  let toggles = 0;
+  const chat = translations.chat;
+  function Harness({ webAvailable }: { webAvailable: boolean }) {
+    const input = useRef<HTMLInputElement>(null);
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
+        <ChatComposer
+          title="Alex"
+          draft="Unsent draft"
+          inputRef={input}
+          available={webAvailable}
+          hint={webAvailable ? null : chat.privateWebOffline}
+          error={null}
+          connection={{ status: 'online' }}
+          connectionMessage={null}
+          peers={[]}
+          history={[]}
+          privacy={{
+            gameReadable: false,
+            webAvailable,
+            onToggle: () => toggles++,
+          }}
+          onChange={() => {}}
+          onRetry={() => {}}
+          onSend={() => {}}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  try {
+    await act(async () => browser.root.render(<Harness webAvailable />));
+    const lock = document.querySelector<HTMLButtonElement>('.chat-compose-privacy');
+    const send = document.querySelector<HTMLButtonElement>('.chat-send');
+    assert.ok(lock && send);
+    assert.equal(lock.getAttribute('aria-pressed'), 'true');
+    assert.equal(send.disabled, false);
+
+    await act(async () => browser.root.render(<Harness webAvailable={false} />));
+    const notice = document.querySelector('.chat-compose-delivery');
+    assert.ok(notice);
+    assert.equal(notice.textContent, chat.privateWebOffline);
+    assert.equal(lock.getAttribute('aria-describedby'), notice.id);
+    assert.equal(lock.dataset.state, 'unavailable');
+    assert.equal(lock.hasAttribute('aria-pressed'), false);
+    assert.equal(lock.disabled, true);
+    assert.equal(send.disabled, true);
+    await act(async () => lock.click());
+    assert.equal(toggles, 0);
+    assert.equal(document.querySelector('input')?.value, 'Unsent draft');
+
+    await act(async () => browser.root.render(<Harness webAvailable />));
+    assert.equal(document.querySelector('.chat-compose-delivery'), null);
+    assert.equal(lock.disabled, false);
+    assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  } finally {
+    await browser.close();
+  }
+});

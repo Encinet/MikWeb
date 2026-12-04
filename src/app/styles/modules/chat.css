@@ -349,6 +349,26 @@ button.chat-icon-button:not(:disabled):active {
   min-height: 0;
   display: flex;
 }
+.chat-privacy-flash {
+  display: none;
+  grid-area: 1 / 1 / -1 / -1;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--theme-status-success);
+  --chat-dot-mask: radial-gradient(circle, #000 0.85px, transparent 1.45px) 0 0 / 14px 14px;
+  -webkit-mask: var(--chat-dot-mask);
+  mask: var(--chat-dot-mask);
+}
+.chat-privacy-flash[data-game-readable="true"] {
+  color: var(--theme-accent-amber-strong);
+}
+.chat-privacy-flash > span {
+  display: block;
+  height: 100%;
+  background: radial-gradient(ellipse, currentColor 8%, transparent 68%);
+  opacity: 0;
+}
 .chat-log {
   flex: 1;
   min-width: 0;
@@ -722,6 +742,14 @@ button.chat-icon-button:not(:disabled):active {
   grid-area: 3 / 1;
   padding: 0.25rem var(--chat-gutter) 1.5rem;
 }
+.chat-compose-delivery {
+  width: min(100%, var(--chat-content-width));
+  margin: 0 auto 0.5rem;
+  padding-inline: 0.75rem;
+  color: var(--theme-text-muted-strong);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
 /* Composite fields own their focus edge; nested buttons retain their own keyboard focus. */
 .chat-input-surface {
   border: 0;
@@ -828,19 +856,26 @@ button.chat-icon-button:not(:disabled):active {
 }
 .chat-icon-button.chat-compose-privacy {
   --chat-privacy-color: var(--theme-status-success);
-  --chat-privacy-surface: color-mix(in srgb, var(--chat-privacy-color) 12%, var(--theme-surface-modal));
+  --chat-privacy-surface: color-mix(in oklab, var(--chat-privacy-color) 15%, var(--theme-surface-modal));
   position: relative;
   padding: 0;
+  border: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  border-radius: 0.95rem;
   color: var(--chat-privacy-color);
   background: var(--chat-privacy-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
+}
+.chat-icon-button.chat-compose-privacy[data-state="on"] {
+  background-image: linear-gradient(145deg, color-mix(in oklab, currentColor 16%, transparent), transparent 70%);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, currentColor 18%, transparent), 0 2px 4px var(--theme-shadow-modal-soft);
 }
 .chat-icon-button.chat-compose-privacy[data-state="off"] {
   --chat-privacy-color: var(--theme-accent-amber-strong);
+  --chat-privacy-surface: color-mix(in oklab, var(--chat-privacy-color) 6%, var(--theme-surface-modal));
 }
 .chat-icon-button.chat-compose-privacy[data-state="unavailable"] {
   --chat-privacy-color: var(--theme-text-muted-strong);
-  --chat-privacy-surface: var(--theme-surface-modal);
+  --chat-privacy-surface: var(--theme-surface-code);
+  border-color: var(--chat-line);
   cursor: not-allowed;
 }
 .chat-compose-privacy[data-state="unavailable"]::after {
@@ -855,7 +890,7 @@ button.chat-icon-button:not(:disabled):active {
 }
 .chat-icon-button.chat-compose-privacy:not(:disabled):is(:hover, :active) {
   color: var(--chat-privacy-color);
-  background: color-mix(in srgb, currentColor 22%, var(--theme-surface-modal));
+  background-color: color-mix(in oklab, currentColor 22%, var(--theme-surface-modal));
 }
 .chat-workspace .chat-compose-privacy:disabled {
   opacity: 1;

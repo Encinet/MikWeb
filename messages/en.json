@@ -941,7 +941,7 @@
     },
     "saveEncrypted": "Save future encrypted messages and private drafts as plain text on this device",
     "privateEncryption": "Require end-to-end encryption",
-    "privateWebOffline": "This player is offline in web chat. Choose game-readable delivery if you want to send to the game.",
+    "privateWebOffline": "Encrypted chat is unavailable while this player is offline in web chat.",
     "privateEncryptedLabel": "End-to-end encrypted",
     "privateGameVisible": "Standard private message, readable in game",
     "privateEncrypted": "End-to-end encrypted. Only a notice appears in game."

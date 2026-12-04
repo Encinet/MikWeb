@@ -93,6 +93,7 @@ export function ChatWorkspace({
   const preferences = workspace.preferences;
   const [selected, setSelected] = useState<ChatDestination>({ channel: 'public' });
   const [gameReadableFor, setGameReadableFor] = useState<string | null>(null);
+  const privacySweep = useRef<HTMLSpanElement>(null);
   const [playerQuery, setPlayerQuery] = useState('');
   const [jump, setJump] = useState<ChatMessageJump | null>(null);
   const jumpSequence = useRef(0);
@@ -245,13 +246,21 @@ export function ChatWorkspace({
       : null;
   const channelAllowed = selected.channel !== 'staff' || chat.staff;
   const webAvailable = Boolean(peer?.webConnections);
-  const game = peer && gameSessionsFor(players, owner, peer.playerUuid);
+  const game = peer && webAvailable ? gameSessionsFor(players, owner, peer.playerUuid) : undefined;
   const consentKey = game ? [key, game.sender, game.target].join(':') : null;
-  const gameOnly = !webAvailable && Boolean(game?.target);
   const gameCopy = game && gameReadableFor === consentKey ? game : undefined;
   const gameDelivery: ChatGameDelivery | undefined = gameCopy ? { sessions: gameCopy } : undefined;
-  const available = online && channelAllowed && (isChannel || webAvailable || Boolean(gameDelivery));
+  const available = online && channelAllowed && (isChannel || webAvailable);
   useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
+  const togglePrivateDelivery = () => {
+    setGameReadableFor(gameCopy ? null : consentKey);
+    // The decorative layer has one paused CSS animation when motion is enabled.
+    const sweep = privacySweep.current?.getAnimations()[0];
+    if (sweep) {
+      sweep.currentTime = 0;
+      sweep.play();
+    }
+  };
   const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
     chat.serverHistory[selected.channel],
     online && channelAllowed,
@@ -269,7 +278,9 @@ export function ChatWorkspace({
     presenceStatus,
     staff: chat.staff,
   });
-  const composeHint = gameCopy ? 'privateGameVisible' : gameOnly ? 'privateWebOffline' : feedback.composeHint;
+  const composeHint = gameCopy
+    ? 'privateGameVisible'
+    : feedback.composeHint ?? (!isChannel && !webAvailable ? 'privateWebOffline' : null);
   const historyWindow = useChatHistoryWindow({
     owner,
     conversation: key,
@@ -574,6 +585,16 @@ export function ChatWorkspace({
           </span>
         </header>
 
+        {consentKey && (
+          <div
+            key={consentKey}
+            className="chat-privacy-flash"
+            data-game-readable={Boolean(gameCopy)}
+            aria-hidden="true"
+          >
+            <span ref={privacySweep} />
+          </div>
+        )}
         <ChatMessageList
           key={`messages:${viewKey}`}
           conversation={key}
@@ -627,9 +648,7 @@ export function ChatWorkspace({
               ? {
                   gameReadable: Boolean(gameDelivery),
                   webAvailable,
-                  onToggle: consentKey
-                    ? () => setGameReadableFor(gameCopy ? null : consentKey)
-                    : undefined,
+                  onToggle: consentKey ? togglePrivateDelivery : undefined,
                 }
               : undefined
           }

@@ -112,6 +112,23 @@
     transition: box-shadow var(--chat-motion-state) ease;
   }
 
+  @media (forced-colors: none) {
+    .chat-privacy-flash {
+      display: block;
+    }
+    .chat-privacy-flash > span {
+      animation: chat-privacy-sweep 560ms ease-out both paused;
+    }
+  }
+
+  /* In both Lucide lock icons the path draws the shackle; the body stays still. */
+  .chat-compose-privacy:is([data-state="on"], [data-state="off"]) > svg > path {
+    animation: chat-lock-settle var(--chat-motion-state) var(--ui-transition-easing);
+  }
+  .chat-compose-privacy[data-state="off"] {
+    --chat-shackle-from: 2px;
+  }
+
   .chat-history-status__chevron {
     transition: transform var(--chat-motion-state) ease;
   }
@@ -204,6 +221,29 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes chat-lock-settle {
+  from {
+    transform: translateY(var(--chat-shackle-from, -2.5px));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-privacy-sweep {
+  from {
+    opacity: 0;
+    transform: translate(42%, 46%);
+  }
+  32% {
+    opacity: 0.78;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-24%, -22%);
   }
 }
 

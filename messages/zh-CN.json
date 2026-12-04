@@ -941,7 +941,7 @@
     },
     "saveEncrypted": "在本机以明文保存今后的加密私聊和私聊草稿",
     "privateEncryption": "要求端到端加密",
-    "privateWebOffline": "对方未打开网页聊天。如需发到游戏，可选择游戏可读投递。",
+    "privateWebOffline": "对方未在网页聊天上线，暂时无法发送加密私聊。",
     "privateEncryptedLabel": "端到端加密",
     "privateGameVisible": "普通私聊，游戏中可见正文",
     "privateEncrypted": "端到端加密，游戏内仅提醒"
