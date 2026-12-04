@@ -48,6 +48,7 @@ export function ChatComposer({
   const hintId = useId();
   const privacyHintId = useId();
   const privacyControl = useRef<HTMLSpanElement>(null);
+  const privacySweep = useRef<HTMLSpanElement>(null);
   const [privacyHintDismissed, setPrivacyHintDismissed] = useState(false);
   const connected = connection.status === 'online';
   const hasPrivacy = Boolean(privacy);
@@ -93,6 +94,11 @@ export function ChatComposer({
           if (canSend) onSend();
         }}
       >
+        {privacy && !privacyDisabled && (
+          <span className="chat-privacy-flash" data-game-readable={gameReadable} aria-hidden="true">
+            <span ref={privacySweep} />
+          </span>
+        )}
         <label htmlFor={composeId} className="sr-only">
           {t('composeLabel', { channel: title })}
         </label>
@@ -142,7 +148,14 @@ export function ChatComposer({
                 aria-pressed={privacyState === 'unavailable' ? undefined : !gameReadable}
                 aria-describedby={privacyHintId}
                 disabled={privacyDisabled}
-                onClick={privacy.onToggle}
+                onClick={() => {
+                  privacy.onToggle?.();
+                  const sweep = privacySweep.current?.getAnimations()[0];
+                  if (sweep) {
+                    sweep.currentTime = 0;
+                    sweep.play();
+                  }
+                }}
               >
                 <PrivacyIcon size={20} aria-hidden="true" />
               </button>
