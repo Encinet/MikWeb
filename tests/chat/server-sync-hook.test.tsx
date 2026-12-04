@@ -16,6 +16,7 @@ import type {
 } from '@/modules/chat/lib/connection/chat-session';
 import { ChatSession } from '@/modules/chat/lib/connection/chat-session';
 import type { ChatGameSessions } from '@/modules/chat/model/chat-destination';
+import { destinationKey } from '@/modules/chat/model/chat-destination';
 import { loadHistory } from '@/modules/chat/lib/history/chat-history';
 import {
   deleteChatHistoryDatabase,
@@ -24,7 +25,8 @@ import {
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
 import { ChatWorkspace } from '@/modules/chat/ui/chat-workspace';
-import { ChatDeliveryFeedback } from '@/modules/chat/ui/feedback/chat-delivery-feedback';
+import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
+import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
 import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 import { testPrivateChannel, message, OWNER, order, PEER, player } from './fixtures';
@@ -819,10 +821,34 @@ test('an unconfirmed private send stays local across reconnect without a history
   assert.equal(state().messages.filter(record => record.id === 'committed-private').length, 0);
 });
 
+const feedbackDestination = { channel: 'private', targetUuid: PEER, name: 'Peer' } as const;
+
 async function mountPrivateFeedback() {
+  const conversation = destinationKey(feedbackDestination);
   function Feedback() {
     current = useWebChat();
-    return current.pending.map(message => <ChatDeliveryFeedback key={message.requestId} message={message} onRestore={() => {}} />);
+    const scroll = useChatScroll(conversation);
+    return (
+      <ChatMessageList
+        conversation={conversation}
+        destination={feedbackDestination}
+        title={feedbackDestination.name}
+        owner={OWNER}
+        name={account.currentName}
+        messages={[]}
+        pending={current.pending}
+        jump={null}
+        paused={false}
+        scroll={scroll}
+        onRead={() => {}}
+        onRestore={() => {}}
+        onJumpComplete={() => {}}
+        onMention={() => {}}
+        onPrivate={() => {}}
+        showActivity
+        historyStatus="current"
+      />
+    );
   }
   const requests: PrivateRequest[] = [];
   server.environment.privateSession = (owner, wire, emit) => testPrivate(owner, (request, written, guard) => {
@@ -838,11 +864,26 @@ async function mountPrivateFeedback() {
   return requests;
 }
 
+async function openPrivateDebugDetails() {
+  const line = document.querySelector('.chat-delivery-line');
+  assert.ok(line);
+  await act(async () => {
+    const event = new browser.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    line.dispatchEvent(event as unknown as MouseEvent);
+    assert.equal(event.defaultPrevented, true);
+  });
+  const option = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-haspopup="dialog"]');
+  assert.equal(option?.textContent, translations.chat.diagnostics.view);
+  await act(async () => option!.click());
+  const dialog = document.querySelector<HTMLDialogElement>('.chat-diagnostics-dialog[open]');
+  assert.ok(dialog);
+  return dialog;
+}
+
 test('an offline recipient rejection retains the unsent draft and keeps debug reports free of plaintext', async t => {
   const requests = await mountPrivateFeedback();
-  const destination = { channel: 'private', targetUuid: PEER, name: 'Peer' } as const;
   const secret = 'keep the message body out of the report';
-  await act(async () => { assert.ok(state().send(destination, secret)); });
+  await act(async () => { assert.ok(state().send(feedbackDestination, secret)); });
   const lookup = requests.at(-1)!;
   assert.equal(lookup.type, 'privateEndpoints');
   await act(async () => server.sockets[0].receive({
@@ -851,27 +892,32 @@ test('an offline recipient rejection retains the unsent draft and keeps debug re
   assert.equal(state().pending.at(-1)!.status, 'failed');
   assert.equal(state().pending.at(-1)!.text, secret);
   assert.ok(document.body.textContent?.includes(translations.chat.delivery.unsent));
-  const details = document.querySelector('details')!;
-  const report = details.querySelector('pre')!.textContent!;
+  assert.doesNotMatch(document.body.textContent ?? '', /mikd rejected the endpoint lookup/);
+  const dialog = await openPrivateDebugDetails();
+  const report = dialog.textContent!;
   assert.ok(report.includes(state().pending[0].requestId) && !report.includes(secret));
   assert.match(report, /mikd rejected the endpoint lookup/);
   assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
   let copied = '';
   t.mock.method(navigator.clipboard, 'writeText', async (value: string) => { copied = value; });
-  await act(async () => details.querySelector('button')!.click());
-  assert.equal(copied, report);
+  await act(async () => dialog.querySelector<HTMLButtonElement>('.copy-button')!.click());
+  assert.ok(copied.includes(state().pending[0].requestId) && !copied.includes(secret));
+  assert.match(copied, /mikd rejected the endpoint lookup/);
+  assert.doesNotMatch(copied, /Ciphertext handed to WebSocket/);
   assert.ok(requests.every(request => request.type !== 'privateGamePrepare'));
 });
 
 test('disconnect before private submission is a definite failure with the last observed phase', async () => {
   await mountPrivateFeedback();
   await act(async () => {
-    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Peer' }, 'private test message'));
+    assert.ok(state().send(feedbackDestination, 'private test message'));
   });
+  const dialog = await openPrivateDebugDetails();
   await act(async () => server.sockets[0].close());
   assert.equal(state().pending[0].status, 'failed');
   assert.equal(state().pending[0].error, 'private_not_submitted');
-  const report = document.querySelector('details pre')!.textContent!;
+  const report = dialog.textContent!;
   assert.match(report, /Endpoint lookup handed to WebSocket/);
+  assert.match(report, /Connection closed before the result arrived/);
   assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
 });

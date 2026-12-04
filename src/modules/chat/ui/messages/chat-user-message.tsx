@@ -1,6 +1,6 @@
 'use client';
 
-import { Gamepad2, Globe, LockKeyhole } from 'lucide-react';
+import { Bug, Gamepad2, Globe, LockKeyhole } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { memo, useCallback, useId, useState } from 'react';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
@@ -9,6 +9,7 @@ import { messageCursor } from '@/modules/chat/model/chat-reading';
 import type { ChatPendingEntry } from '@/modules/chat/model/chat-timeline';
 import { isEncryptedChatMessage } from '@/modules/chat/model/chat-timeline';
 import { ChatDeliveryFeedback } from '@/modules/chat/ui/feedback/chat-delivery-feedback';
+import { ChatSendDiagnosticsDialog } from '@/modules/chat/ui/feedback/chat-send-diagnostics-dialog';
 import { ChatContextMenu } from '@/modules/chat/ui/menus/chat-context-menu';
 import { ChatAuthorAvatar } from '@/modules/chat/ui/messages/chat-author-avatar';
 import type { ChatMessageActionHandlers } from '@/modules/chat/ui/messages/chat-message-actions';
@@ -47,6 +48,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
   const contentId = useId();
   const privacyId = useId();
   const [textToSelect, setTextToSelect] = useState<string | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const { locale, translation, toggleTranslation, translateFrom } = useChatMessageTranslation(
     message.kind === 'user' ? message.content : null,
   );
@@ -60,6 +62,8 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
       ? message.source.platformName
       : t(`source.${message.source.kind}`);
   const delivery = message.kind === 'pending' ? message : feedback;
+  const diagnostics = delivery?.diagnostics;
+  const hasMenu = message.kind === 'user' || Boolean(diagnostics);
   const privacyLabel = isEncryptedChatMessage(message) ? t('privateEncryptedLabel') : null;
   const SourceIcon = message.source.kind === 'game' ? Gamepad2 : Globe;
   return (
@@ -98,30 +102,46 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
             </div>
           </div>
           <ChatContextMenu
-            disabled={message.kind === 'pending'}
+            disabled={!hasMenu}
             label={t('messageActions.label', { name: message.sender.name })}
-            actions={(close) =>
-              message.kind === 'user' ? (
-                <ChatMessageActions
-                  message={message}
-                  owner={owner}
-                  onMention={onMention}
-                  onPrivate={onPrivate}
-                  onCopied={close}
-                  onSelectText={setTextToSelect}
-                  translationLabel={t(
-                    translation?.kind === 'translated'
-                      ? 'translation.hide'
-                      : translation?.kind === 'working' || translation?.kind === 'chooseSource'
-                        ? 'translation.cancel'
-                        : translation?.kind === 'continue'
-                          ? 'translation.continue'
-                          : 'translation.translate',
-                  )}
-                  onTranslate={toggleTranslation}
-                />
-              ) : null
-            }
+            actions={(close) => (
+              <>
+                {message.kind === 'user' ? (
+                  <ChatMessageActions
+                    message={message}
+                    owner={owner}
+                    onMention={onMention}
+                    onPrivate={onPrivate}
+                    onCopied={close}
+                    onSelectText={setTextToSelect}
+                    translationLabel={t(
+                      translation?.kind === 'translated'
+                        ? 'translation.hide'
+                        : translation?.kind === 'working' || translation?.kind === 'chooseSource'
+                          ? 'translation.cancel'
+                          : translation?.kind === 'continue'
+                            ? 'translation.continue'
+                            : 'translation.translate',
+                    )}
+                    onTranslate={toggleTranslation}
+                  />
+                ) : null}
+                {diagnostics ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    className="chat-popover-action"
+                    aria-haspopup="dialog"
+                    data-chat-menu-close
+                    onClick={() => setShowDiagnostics(true)}
+                  >
+                    <Bug size={16} aria-hidden="true" />
+                    {t('diagnostics.view')}
+                  </button>
+                ) : null}
+              </>
+            )}
           >
             {(target, keyboard) => (
               <div
@@ -136,7 +156,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                 tabIndex={-1}
                 title={title}
               >
-                {message.kind === 'user' ? (
+                {hasMenu ? (
                   <button
                     {...keyboard}
                     className="chat-context-keyboard"
@@ -180,6 +200,14 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
       </article>
       {textToSelect !== null ? (
         <ChatMessageTextDialog text={textToSelect} onClose={() => setTextToSelect(null)} />
+      ) : null}
+      {showDiagnostics && delivery && diagnostics ? (
+        <ChatSendDiagnosticsDialog
+          requestId={delivery.requestId}
+          createdAt={delivery.createdAt}
+          diagnostics={diagnostics}
+          onClose={() => setShowDiagnostics(false)}
+        />
       ) : null}
     </>
   );

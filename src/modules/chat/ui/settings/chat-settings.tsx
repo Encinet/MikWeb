@@ -97,7 +97,10 @@ export function ChatSettings({
       </div>
       <div className="chat-settings-content">
         <section role="tabpanel" id={`${id}-private`} aria-labelledby={`${id}-private-tab`} hidden={category !== 'private'}>
-          <header className="chat-settings-heading"><h3>{t('settingsSections.private')}</h3></header>
+          <header className="chat-settings-heading">
+            <h3>{t('settingsSections.private')}</h3>
+            <p>{t('privateIdentity.devicesInstruction')}</p>
+          </header>
           {category === 'private' && <ChatPrivateDevices key={identityRecovery.revision} identity={identity} recovery={identityRecovery} />}
         </section>
         <section

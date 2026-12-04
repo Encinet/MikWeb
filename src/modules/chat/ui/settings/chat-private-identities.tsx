@@ -1,8 +1,8 @@
 'use client';
 
-import { ShieldCheck } from 'lucide-react';
+import { Fingerprint, KeyRound, Monitor, Plus, RotateCw, Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { decode, publicKey } from '@/modules/chat/lib/connection/private/format';
 import {
@@ -11,27 +11,10 @@ import {
   type IdentityRecoveryControls,
   type IdentityView,
 } from '@/modules/chat/lib/connection/private/identity';
-import { useCopyFeedback } from '@/shared/hooks/use-copy-feedback';
 import { hasTranslationKey } from '@/shared/i18n/has-translation-key';
+import { CopyButton } from '@/shared/ui/action/copy-button';
 import { AppDialog } from '@/shared/ui/dialog/app-dialog';
-
-function Copy({ value, label }: { value: string; label: string }) {
-  const t = useTranslations('common.actions');
-  const clipboard = useCopyFeedback(value);
-  return (
-    <>
-      <button
-        type="button"
-        className="chat-text-button"
-        disabled={clipboard.copying}
-        onClick={() => void clipboard.copy()}
-      >
-        {clipboard.status === 'copied' ? t('copied') : label}
-      </button>
-      {clipboard.status === 'error' && <span role="status">{t('copyHelp')}</span>}
-    </>
-  );
-}
+import { LoadingState, ProgressRing } from '@/shared/ui/feedback/loading-state';
 
 function usePrivateError() {
   const t = useTranslations('chat.errors');
@@ -52,6 +35,7 @@ export function ChatPrivateContact({
 }) {
   const t = useTranslations('chat.privateIdentity');
   const describe = usePrivateError();
+  const instructionId = useId();
   const [view, setView] = useState<Extract<IdentityView, { type: 'contact' }>>();
   const [error, setError] = useState<unknown>();
   const [expected, setExpected] = useState('');
@@ -72,24 +56,24 @@ export function ChatPrivateContact({
     return () => controller.abort();
   }, [ready, request, contact.uuid]);
 
+  const pin = view?.pin ?? 'unchecked';
+  const PinIcon = pin === 'verified' ? ShieldCheck : pin === 'changed' ? ShieldAlert : Shield;
+  const failure = error ? <p className="chat-identity-error" role="alert">{describe(error)}</p> : null;
+
   return (
     <AppDialog
       isOpen
-      icon={<ShieldCheck size={20} />}
+      icon={<ShieldCheck size={20} aria-hidden="true" />}
       title={t('verifyTitle', { name: contact.name })}
       onClose={close}
+      className="chat-identity-dialog"
     >
       <div className="chat-identity-settings">
-        {!ready ? <p role="status">{describe('private_identity_unavailable')}</p> : null}
-        {ready && !view && !error ? <p role="status">{t('checking')}</p> : null}
-        {view?.own && (
-          <div>
-            <strong>{t('ownFingerprint')}</strong> <code>{view.own}</code>
-            <Copy value={view.own} label={t('copyFingerprint')} />
-          </div>
-        )}
+        {!ready ? <p className="chat-identity-notice" role="status">{describe('private_identity_unavailable')}</p> : null}
+        {ready && !view && !error ? <LoadingState message={t('checking')} /> : null}
         {view?.other ? (
           <form
+            className="chat-identity-card chat-identity-card--accent"
             onSubmit={(event) => {
               event.preventDefault();
               setChecking(true);
@@ -103,33 +87,56 @@ export function ChatPrivateContact({
                 .finally(() => setChecking(false));
             }}
           >
-            <strong>{t(view.pin ?? 'unchecked')}</strong>
-            <p>{t('verificationInstruction')}</p>
-            <p>
-              <code>{view.other}</code>
-            </p>
+            <header className="chat-identity-card-header">
+              <h3>{t('contactFingerprint')}</h3>
+              <span className="chat-identity-status" data-state={pin} role="status">
+                <PinIcon size={15} aria-hidden="true" />
+                {t(pin)}
+              </span>
+            </header>
+            <code className="chat-identity-value">{view.other}</code>
+            <p id={instructionId}>{t('verificationInstruction')}</p>
             <label>
               {t('verifiedFingerprint')}
               <input
                 value={expected}
                 maxLength={64}
+                aria-describedby={instructionId}
                 spellCheck={false}
+                autoCapitalize="none"
                 autoComplete="off"
                 onChange={(event) => setExpected(event.target.value)}
               />
             </label>
-            <button
-              type="submit"
-              className="chat-text-button"
-              disabled={!ready || checking || expected.trim().length !== 64}
-            >
-              {t('verify')}
-            </button>
+            {failure}
+            <div className="chat-identity-actions">
+              <button
+                type="submit"
+                className="ui-action-button ui-action-button--primary"
+                disabled={!ready || checking || expected.trim().length !== 64}
+                aria-busy={checking || undefined}
+              >
+                {checking ? <ProgressRing size="sm" /> : <ShieldCheck size={16} aria-hidden="true" />}
+                {t('verify')}
+              </button>
+            </div>
           </form>
         ) : view ? (
-          <p role="status">{t('peerUnavailable')}</p>
+          <p className="chat-identity-notice" role="status">{t('peerUnavailable')}</p>
         ) : null}
-        {!!error && <p role="alert">{describe(error)}</p>}
+        {!view?.other && failure}
+        {view?.own && (
+          <section className="chat-identity-card">
+            <header className="chat-identity-card-header">
+              <h3>
+                <Fingerprint size={17} aria-hidden="true" />
+                {t('ownFingerprint')}
+              </h3>
+              <CopyButton value={view.own} label={t('copyFingerprint')} showLabel />
+            </header>
+            <code className="chat-identity-value">{view.own}</code>
+          </section>
+        )}
       </div>
     </AppDialog>
   );
@@ -150,6 +157,8 @@ export function ChatPrivateDevices({
   const [input, setInput] = useState('');
   const [candidate, setCandidate] = useState<{ key: string; fingerprint: string }>();
   const [recover, setRecover] = useState(false);
+  const recoveryId = useId();
+  const recoverTrigger = useRef<HTMLButtonElement>(null);
   const [reload, setReload] = useState(0);
 
   const refresh = () => setReload((value) => value + 1);
@@ -196,45 +205,87 @@ export function ChatPrivateDevices({
     }, version);
   return (
     <div className="chat-identity-settings">
-      <p>{t('devicesInstruction')}</p>
-      {view?.device && (
-        <div>
-          <strong>{t('thisDevice')}</strong> <code>{view.device.fingerprint}</code>
-          <Copy value={view.device.key} label={t('copyDevice')} />
+      {view && (
+        <div className="chat-identity-overview">
+          <section className="chat-identity-card chat-identity-card--accent">
+            <header className="chat-identity-card-header">
+              <h4>
+                <Monitor size={17} aria-hidden="true" />
+                {t('thisDevice')}
+              </h4>
+              {record && (
+                <span className="chat-identity-status" data-state={view.approved ? 'verified' : 'pending'} role="status">
+                  {t(view.approved ? 'deviceApproved' : 'deviceUnapproved')}
+                </span>
+              )}
+            </header>
+            <code className="chat-identity-value">{view.device.fingerprint}</code>
+            {record && !view.approved && <p>{t('devicePending')}</p>}
+            <CopyButton value={view.device.key} label={t('copyDevice')} showLabel />
+          </section>
+          {record && (
+            <section className="chat-identity-card">
+              <h4>
+                <Fingerprint size={17} aria-hidden="true" />
+                {t('ownFingerprint')}
+              </h4>
+              <code className="chat-identity-value">{record.root}</code>
+              <CopyButton value={record.root} label={t('copyFingerprint')} showLabel />
+            </section>
+          )}
         </div>
       )}
-      {view && record ? (
-        <>
-          <p>
-            {view.approved ? t('deviceApproved') : t('devicePending')}
-          </p>
-          <div>
-            <strong>{t('ownFingerprint')}</strong> <code>{record.root}</code>
-            <Copy value={record.root} label={t('copyFingerprint')} />
-          </div>
-          {view.devices.length > 0 && (
-            <ul>
+      <section className="chat-identity-card">
+        <header className="chat-identity-card-header">
+          <h4>{t('authorizedDevices')}</h4>
+          <button
+            type="button"
+            className="ui-action-button"
+            disabled={working}
+            onClick={() => {
+              setError(undefined);
+              refresh();
+            }}
+          >
+            <RotateCw size={15} aria-hidden="true" />
+            {t('refresh')}
+          </button>
+        </header>
+        {view && record ? (
+          view.devices.length ? (
+            <ul className="chat-identity-devices" role="list">
               {view.devices.map((device) => (
                 <li key={device.fingerprint}>
-                  <code>{device.fingerprint}</code>
-                  {device.key === view.device.key ? <span>{t('thisDevice')}</span> : null}
-                  {view.manage ? (
+                  <div>
+                    {device.key === view.device.key && <strong>{t('thisDevice')}</strong>}
+                    <code>{device.fingerprint}</code>
+                  </div>
+                  {view.manage && (
                     <button
                       type="button"
-                      className="chat-text-button"
+                      className="ui-action-button ui-action-button--danger"
                       disabled={working}
                       aria-label={t('revokeNamedDevice', { fingerprint: device.fingerprint })}
                       onClick={() => revoke(device.key)}
                     >
                       {t('revokeDevice')}
                     </button>
-                  ) : null}
+                  )}
                 </li>
               ))}
             </ul>
-          )}
+          ) : <p>{t('noAuthorizedDevices')}</p>
+        ) : !error ? (
+          !view && (ready || recovery.pending)
+            ? <LoadingState variant="inline" message={t('checking')} />
+            : <p role="status">{describe('private_identity_unavailable')}</p>
+        ) : null}
+      </section>
+      {view && record ? (
+        <>
           {view.manage && (
             <form
+              className="chat-identity-card"
               onSubmit={(event) => {
                 event.preventDefault();
                 const key = input.trim();
@@ -245,10 +296,15 @@ export function ChatPrivateDevices({
                   .catch(setError);
               }}
             >
+              <h4>
+                <Plus size={17} aria-hidden="true" />
+                {t('addDevice')}
+              </h4>
               <label>
                 {t('deviceKey')}
                 <input
                   value={input}
+                  autoCapitalize="none"
                   autoComplete="off"
                   spellCheck={false}
                   maxLength={3456}
@@ -258,72 +314,79 @@ export function ChatPrivateDevices({
                   }}
                 />
               </label>
-              <button type="submit" disabled={working || !input.trim()} className="chat-text-button">
-                {t('inspectDevice')}
-              </button>
+              <div className="chat-identity-actions">
+                <button type="submit" disabled={working || !input.trim()} className="ui-action-button">
+                  <Fingerprint size={15} aria-hidden="true" />
+                  {t('inspectDevice')}
+                </button>
+              </div>
               {candidate && (
-                <div>
-                  <p>
-                    {t('approveInstruction')} <code>{candidate.fingerprint}</code>
-                  </p>
-                  <button
-                    type="button"
-                    className="chat-text-button"
-                    disabled={
-                      working ||
-                      view.devices.length >= 8 ||
-                      view.devices.some((device) => device.key === candidate.key)
-                    }
-                    onClick={() =>
-                      run(async () => {
-                        await request({ type: 'approveDevice', version: record.version, key: candidate.key });
-                        setInput('');
-                        setCandidate(undefined);
-                      })
-                    }
-                  >
-                    {t('approveDevice')}
-                  </button>
+                <div className="chat-identity-candidate">
+                  <p>{t('approveInstruction')}</p>
+                  <code className="chat-identity-value">{candidate.fingerprint}</code>
+                  <div className="chat-identity-actions">
+                    <button
+                      type="button"
+                      className="ui-action-button ui-action-button--primary"
+                      disabled={
+                        working ||
+                        view.devices.length >= 8 ||
+                        view.devices.some((device) => device.key === candidate.key)
+                      }
+                      onClick={() =>
+                        run(async () => {
+                          await request({ type: 'approveDevice', version: record.version, key: candidate.key });
+                          setInput('');
+                          setCandidate(undefined);
+                        })
+                      }
+                    >
+                      {t('approveDevice')}
+                    </button>
+                  </div>
                 </div>
               )}
             </form>
           )}
-          {!recover ? (
-            <button type="button" className="chat-text-button" disabled={working} onClick={() => setRecover(true)}>
-              {t('recover')}
-            </button>
-          ) : (
-            <div>
-              <p role="status">{t('recoverInstruction')}</p>
-              <button type="button" className="chat-text-button" disabled={working} onClick={() => reset(record.version)}>
-                {t('recoverConfirm')}
-              </button>
-              <button
-                type="button"
-                className="chat-text-button"
-                disabled={working}
-                onClick={() => setRecover(false)}
-              >
-                {t('cancel')}
-              </button>
+          <button
+            type="button"
+            ref={recoverTrigger}
+            className="ui-action-button chat-identity-recover"
+            aria-expanded={recover}
+            aria-controls={recover ? recoveryId : undefined}
+            disabled={working}
+            onClick={() => setRecover(value => !value)}
+          >
+            <KeyRound size={16} aria-hidden="true" />
+            {t('recover')}
+          </button>
+          {recover && (
+            <div id={recoveryId} className="chat-identity-card chat-identity-recovery">
+              <p role="status">
+                <ShieldAlert size={17} aria-hidden="true" />
+                <span>{t('recoverInstruction')}</span>
+              </p>
+              <div className="chat-identity-actions">
+                <button
+                  type="button"
+                  className="ui-action-button"
+                  disabled={working}
+                  onClick={() => {
+                    recoverTrigger.current?.focus();
+                    setRecover(false);
+                  }}
+                >
+                  {t('cancel')}
+                </button>
+                <button type="button" className="ui-action-button ui-action-button--danger" disabled={working} onClick={() => reset(record.version)}>
+                  {t('recoverConfirm')}
+                </button>
+              </div>
             </div>
           )}
         </>
-      ) : !error ? (
-        <p role="status">{ready || recovery.pending ? t('checking') : describe('private_identity_unavailable')}</p>
       ) : null}
-      <button
-        type="button"
-        className="chat-text-button"
-        disabled={working}
-        onClick={() => {
-          setError(undefined);
-          refresh();
-        }}
-      >
-        {t('refresh')}
-      </button>
-      {(!!error || recovery.error) && <p role="alert">{describe(error ?? recovery.error)}</p>}
+      {(!!error || recovery.error) && <p className="chat-identity-error" role="alert">{describe(error ?? recovery.error)}</p>}
     </div>
   );
 }
