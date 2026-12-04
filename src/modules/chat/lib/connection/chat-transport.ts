@@ -44,7 +44,7 @@ export type ChatHistoryRequest =
     }
   | ({ type: 'history'; requestId: string } & ChatHistoryQuery);
 
-export type ChatTransportFailure = 'network' | 'protocol' | ChatDenial;
+export type ChatTransportFailure = 'network' | 'protocol' | 'chat_wasm_load' | 'chat_wasm_compile' | 'chat_wasm_instantiate' | ChatDenial;
 
 type HistoryExchange = {
   signal: AbortSignal;
@@ -54,14 +54,16 @@ type HistoryExchange = {
   sent: boolean;
 };
 
-export class UnsupportedChatTransport extends Error {}
+export class UnsupportedChatTransport extends Error {
+  constructor(readonly code: 'websocket_required' | 'chat_wasm_unsupported' = 'websocket_required') { super(code); }
+}
 export class UnconfiguredChatTransport extends Error {}
 
 export class ChatTransport {
   onmessage: ((record: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((code?: number) => void) | null = null;
   onerror: ((failure: ChatTransportFailure) => void) | null = null;
-  readyState: 'connecting' | 'open' | 'closed' = 'connecting';
+  private state: 'connecting' | 'open' | 'closed' = 'connecting';
   channelBinding = '';
 
   private socket?: WebSocket;
@@ -81,13 +83,13 @@ export class ChatTransport {
   private sent = 0;
   private queued = 0;
   private queuedBytes = 0;
+  private pendingAuthorization?: { event: Record<string, unknown>; release: () => void }[];
   private authorized = false;
 
   constructor(admit: (signal: AbortSignal) => Promise<ChatAdmissionResult>, identity = process.env.NEXT_PUBLIC_WEB_CHAT_PUBLIC_KEY ?? '') {
-    if (
-      typeof WebSocket === 'undefined' || !globalThis.crypto?.subtle ||
-      typeof globalThis.WebAssembly?.instantiateStreaming !== 'function'
-    ) throw new UnsupportedChatTransport();
+    if (typeof WebSocket === 'undefined' || !globalThis.crypto?.subtle) throw new UnsupportedChatTransport();
+    if (typeof globalThis.WebAssembly?.instantiateStreaming !== 'function')
+      throw new UnsupportedChatTransport('chat_wasm_unsupported');
     try {
       this.identity = chatIdentity(identity);
     } catch {
@@ -98,8 +100,13 @@ export class ChatTransport {
 
   private async connect(admit: (signal: AbortSignal) => Promise<ChatAdmissionResult>) {
     // Load PQC only in the socket owner, before the single-use ticket starts expiring.
-    const [{ beginChatKeys }, pqc] = await Promise.all([import('./chat-keys'), loadChatPqc()]);
-    if (this.lifetime.signal.aborted) return;
+    const [{ beginChatKeys }, pqc] = await Promise.all([import('./chat-keys'), loadChatPqc().catch(error => {
+      if (error instanceof WebAssembly.CompileError) this.fail('chat_wasm_compile');
+      else if (error instanceof WebAssembly.LinkError || error instanceof WebAssembly.RuntimeError) this.fail('chat_wasm_instantiate');
+      else this.fail('chat_wasm_load');
+      return null;
+    })]);
+    if (!pqc || this.lifetime.signal.aborted) return;
     const result = await admit(this.lifetime.signal);
     if (this.lifetime.signal.aborted) return;
     if (!result.ok) return this.fail(result);
@@ -118,14 +125,31 @@ export class ChatTransport {
     };
     socket.onmessage = (event: MessageEvent<unknown>) => this.queue(event.data);
     socket.onerror = () => this.fail('network');
-    socket.onclose = () => {
+    socket.onclose = event => {
       // A terminal authorization record can already be queued for asynchronous decryption.
-      void this.reading.then(() => this.close());
+      void this.reading.then(() => this.close(event.code));
     };
   }
 
   get bufferedAmount() {
     return (this.socket?.bufferedAmount ?? 0) + this.pendingBytes;
+  }
+
+  get readyState() {
+    // A close can already be known while the last authenticated records are being decoded.
+    return this.socket && this.socket.readyState >= WebSocket.CLOSING ? 'closed' : this.state;
+  }
+
+  /** Enable writes and hand the session the live events received while its HTTP grant was pending. */
+  confirmAuthorization(): unknown[] {
+    if (!this.pendingAuthorization || this.readyState !== 'open') throw new Error('chat_not_writable');
+    const pending = this.pendingAuthorization;
+    this.pendingAuthorization = undefined;
+    this.authorized = true;
+    return pending.map(({ event, release }) => {
+      release();
+      return event;
+    });
   }
 
   private queue(data: unknown) {
@@ -170,7 +194,7 @@ export class ChatTransport {
       this.incoming = incoming;
       this.outgoing = outgoing;
       this.channelBinding = channelBinding;
-      this.readyState = 'open';
+      this.state = 'open';
       this.onmessage?.({ type: 'hello', connectionId });
       return false;
     }
@@ -186,7 +210,14 @@ export class ChatTransport {
         const event = await this.decode(kind, clear.subarray(1), signal);
         if (event.type === 'hello' || event.type === 'history' || event.type === 'historyCurrent')
           throw new Error('invalid_live_event');
-        if (event.type === 'authorized') this.authorized = true;
+        if (event.type === 'authorized') {
+          if (this.pendingAuthorization || this.authorized) throw new Error('invalid_live_event');
+          this.pendingAuthorization = [];
+        } else if (this.pendingAuthorization && event.type !== 'closed' && event.type !== 'lease') {
+          // Charge held events to the same record and byte limits until the session accepts both grants.
+          this.pendingAuthorization.push({ event, release });
+          return true;
+        }
         this.onmessage?.(event);
       } else {
         retained = this.queueHistory(kind, clear, release);
@@ -228,7 +259,7 @@ export class ChatTransport {
   private async decode(kind: number, payload: Uint8Array<ArrayBuffer>, signal: AbortSignal) {
     if (!payload.length || payload.length > MAX_CHAT_BYTES) throw new Error('invalid_chat_record_length');
     const compressed = kind === COMPRESSED_APPLICATION_RECORD_TYPE;
-    if (compressed && (!this.deflate || !this.authorized)) throw new Error('invalid_record_kind');
+    if (compressed && (!this.deflate || (!this.authorized && !this.pendingAuthorization))) throw new Error('invalid_record_kind');
     const expanded = compressed ? await decompressChatPacket(payload, signal) : payload;
     try {
       signal.throwIfAborted();
@@ -262,6 +293,7 @@ export class ChatTransport {
     id?: number,
     job?: HistoryExchange,
     compress = false,
+    written?: () => void,
   ): void {
     const total = bytes.length + (id === undefined ? 1 : 5) + CHAT_TAG_BYTES;
     const socket = this.socket;
@@ -288,6 +320,7 @@ export class ChatTransport {
         signal.throwIfAborted();
         this.sent++;
         socket.send(encrypted);
+        if (written) queueMicrotask(written);
       } finally {
         clear.fill(0);
         compressed?.fill(0);
@@ -298,8 +331,8 @@ export class ChatTransport {
     });
   }
 
-  send(request: ChatLiveRequest): void {
-    this.write(0, this.encode(request), undefined, undefined, this.deflate && request.type === 'send');
+  send(request: ChatLiveRequest, written?: () => void): void {
+    this.write(0, this.encode(request), undefined, undefined, this.deflate && request.type === 'send', written);
   }
 
   async history(
@@ -338,10 +371,11 @@ export class ChatTransport {
     this.close();
   }
 
-  close(): void {
+  close(code?: number): void {
     if (this.lifetime.signal.aborted) return;
-    this.readyState = 'closed';
+    this.state = 'closed';
     this.lifetime.abort();
+    this.pendingAuthorization = undefined;
     this.finishKeys = undefined;
     this.incoming = undefined;
     this.outgoing = undefined;
@@ -355,6 +389,6 @@ export class ChatTransport {
       this.socket.close();
       this.socket = undefined;
     }
-    this.onclose?.();
+    this.onclose?.(code);
   }
 }

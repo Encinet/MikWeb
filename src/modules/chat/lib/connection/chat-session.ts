@@ -3,7 +3,7 @@ import { admitChat, authorizeChat } from '@/modules/chat/lib/connection/chat-aut
 import { ChatTransport, UnconfiguredChatTransport, UnsupportedChatTransport } from '@/modules/chat/lib/connection/chat-transport';
 import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { isTerminalChatClose } from '@/modules/chat/model/chat-connection';
-import type { ChatSendResult } from '@/modules/chat/model/chat-delivery';
+import type { ChatSendResult, PrivateSendObserver } from '@/modules/chat/model/chat-delivery';
 import { type ChatDestination, type ChatGameDelivery, gameSessionsFor } from '@/modules/chat/model/chat-destination';
 import type {
   ChatAccess,
@@ -36,6 +36,7 @@ export type ChatSessionTransport = Pick<
   | 'readyState'
   | 'bufferedAmount'
   | 'channelBinding'
+  | 'confirmAuthorization'
   | 'send'
   | 'history'
   | 'close'
@@ -45,8 +46,9 @@ export interface ChatSessionObserver {
   onLease?: (deadline: number) => void;
   onConnection: (connection: ChatConnection) => void;
   onEvent: (event: ChatSessionEvent, current: () => boolean) => void;
-  onDisconnect: () => void;
-  onDeliveryTimeout: (requestId: string) => void;
+  onDisconnect: (code?: number, error?: string) => void;
+  onDeliveryTimeout: (requestId: string, cause?: 'timeout' | 'trackingLimit') => void;
+  onPrivateSendStep?: PrivateSendObserver;
   onRefreshAccount: () => void;
 }
 
@@ -95,6 +97,8 @@ interface Connection {
   transport: ChatSessionTransport;
   generation: number;
   id: string;
+  httpAuthorized: boolean;
+  grant?: Extract<ChatServerEvent, { type: 'authorized' }>;
   confirmed: boolean;
   private?: PrivateChannel;
   history: ChatHistoryRequests;
@@ -217,6 +221,7 @@ export class ChatSession {
     text: string,
     retryId?: string,
     game?: ChatGameDelivery,
+    report = this.observer.onPrivateSendStep,
   ): ChatSendResult {
     const connection = this.connection;
     const value = text.trim();
@@ -231,7 +236,9 @@ export class ChatSession {
     try {
       if (destination.channel === 'private') {
         if (!connection.private) return { ok: false, error: 'private_key_unverified' };
-        connection.private.send(requestId, destination.targetUuid, destination.name, value, game);
+        connection.private.send(requestId, destination.targetUuid, destination.name, value, game, step => {
+          if (this.current(connection)) report?.(requestId, { ...step, at: this.environment.now() });
+        });
       } else {
         connection.transport.send({ type: 'send', requestId, text: value, channel: destination.channel });
       }
@@ -244,7 +251,7 @@ export class ChatSession {
     if (this.unconfirmed.size >= 20 && !this.unconfirmed.has(requestId)) {
       const oldest = this.unconfirmed.keys().next().value!;
       this.finishDelivery(oldest);
-      this.observer.onDeliveryTimeout(oldest);
+      this.observer.onDeliveryTimeout(oldest, 'trackingLimit');
     }
     this.unconfirmed.set(requestId, { channel: destination.channel });
     this.deliveries.get(requestId)?.();
@@ -268,7 +275,7 @@ export class ChatSession {
     return this.generation === connection.generation && this.connection === connection;
   }
 
-  private release(): void {
+  private release(closeCode?: number): void {
     const previous = this.connection;
     this.connection = null;
     this.presenceRevision = 0;
@@ -289,7 +296,7 @@ export class ChatSession {
     previous.transport.onclose = null;
     previous.transport.onerror = null;
     previous.transport.close();
-    this.observer.onDisconnect();
+    this.observer.onDisconnect(closeCode, this.state.error);
   }
 
   private expire(connection: Connection, delay: number): void {
@@ -318,6 +325,7 @@ export class ChatSession {
   private async authorize(connection: Connection): Promise<void> {
     if (!connection.id || !this.current(connection) || connection.authorizing) return;
     const controller = new AbortController();
+    const timeoutAt = this.environment.now() + 8000;
     const cancelTimeout = this.environment.schedule(() => {
       if (this.current(connection)) connection.transport.close();
       else controller.abort();
@@ -325,26 +333,62 @@ export class ChatSession {
     const request = { controller, cancelTimeout };
     connection.authorizing = request;
     try {
-      const privateSession = await this.environment.privateSession(this.owner, r => connection.transport.send(r),
+      const privateSession = await this.environment.privateSession(this.owner, (r, written) => connection.transport.send(r, written),
         e => this.receive(connection, e, true));
       if (!this.current(connection)) { privateSession.close(); return; }
       connection.private = privateSession;
-      if (connection.confirmed) privateSession.connected();
       const result = await this.environment.authorize(
         connection.id,
         connection.transport.channelBinding,
         controller.signal,
       );
       if (!this.current(connection)) return;
-      if (result.ok) return;
-      this.denied(result);
-      connection.transport.close();
+      if (!result.ok) {
+        this.denied(result);
+        connection.transport.close();
+      } else if (this.environment.now() >= timeoutAt) {
+        connection.transport.close();
+      } else {
+        connection.httpAuthorized = true;
+        this.activate(connection);
+      }
     } catch {
       if (this.current(connection)) connection.transport.close();
     } finally {
       cancelTimeout();
       if (connection.authorizing === request) connection.authorizing = undefined;
     }
+  }
+
+  private activate(connection: Connection): void {
+    const grant = connection.grant;
+    if (!grant || !connection.httpAuthorized || !this.current(connection) ||
+      !this.wanted || connection.transport.readyState !== 'open') return;
+    const validForMs = connection.deadline - this.environment.now();
+    if (validForMs <= 0) {
+      connection.transport.close();
+      return;
+    }
+    const pending = connection.transport.confirmAuthorization();
+    connection.grant = undefined;
+    connection.confirmed = true;
+    connection.staff = grant.staff;
+    try {
+      connection.private!.connected();
+    } catch {
+      this.fail(connection, 'private_key_unverified');
+      return;
+    }
+    this.attempts = 0;
+    for (const [id, { channel }] of this.unconfirmed) {
+      if (channel === 'staff' && !grant.staff) this.finishDelivery(id);
+    }
+    this.queryReceipts(connection, this.unconfirmed);
+    if (!this.current(connection)) return;
+    this.update({ status: 'online' });
+    if (!this.current(connection)) return;
+    this.observer.onEvent({ ...grant, validForMs }, () => this.generation === connection.generation);
+    for (const record of pending) this.receive(connection, record);
   }
 
   private scheduleReconnect(delay: number): void {
@@ -374,13 +418,14 @@ export class ChatSession {
       transport = this.environment.createTransport();
     } catch (error) {
       this.wanted = false;
-      this.update({ status: 'error', error: error instanceof UnsupportedChatTransport ? 'websocket_required' : error instanceof UnconfiguredChatTransport ? 'chat_key_unconfigured' : 'connection_failed' });
+      this.update({ status: 'error', error: error instanceof UnsupportedChatTransport ? error.code : error instanceof UnconfiguredChatTransport ? 'chat_key_unconfigured' : 'connection_failed' });
       return;
     }
     const connection: Connection = {
       transport,
       generation,
       id: '',
+      httpAuthorized: false,
       confirmed: false,
       receiptRetries: 0,
       history: new ChatHistoryRequests(transport, () => this.access, this.environment.now, this.environment.schedule),
@@ -390,9 +435,9 @@ export class ChatSession {
     this.connection = connection;
     this.expire(connection, 24_000);
     transport.onmessage = (record) => this.receive(connection, record);
-    transport.onclose = () => {
+    transport.onclose = code => {
       if (!this.current(connection)) return;
-      this.release();
+      this.release(code);
       if (!this.wanted) {
         this.update({ status: 'error', error: this.state.error ?? 'connection_failed' });
         return;
@@ -406,7 +451,7 @@ export class ChatSession {
       if (!this.current(connection) || !this.wanted) return;
       if (typeof failure === 'object') this.denied(failure);
       else if (failure === 'protocol') this.fail(connection, 'invalid_response');
-      else this.update({ status: 'reconnecting', error: 'connection_failed' });
+      else this.update({ status: 'reconnecting', error: failure === 'network' ? 'connection_failed' : failure });
     };
   }
 
@@ -455,7 +500,7 @@ export class ChatSession {
       return;
     }
     if (event.type === 'authorized') {
-      if (!connection.id || connection.confirmed) {
+      if (!connection.id || connection.grant || connection.confirmed) {
         this.fail(connection, 'invalid_response');
         return;
       }
@@ -464,26 +509,14 @@ export class ChatSession {
         this.observer.onRefreshAccount();
         return;
       }
-      if (!event.validForMs) {
+      if (!event.validForMs || this.environment.now() >= connection.deadline) {
         connection.transport.close();
         return;
       }
-      connection.confirmed = true;
-      try {
-        connection.private?.connected();
-      } catch {
-        this.fail(connection, 'private_key_unverified');
-        return;
-      }
-      connection.staff = event.staff;
-      this.attempts = 0;
+      connection.grant = event;
       this.expire(connection, event.validForMs);
-      for (const [id, { channel }] of this.unconfirmed) {
-        if (channel === 'staff' && !event.staff) this.finishDelivery(id);
-      }
-      this.queryReceipts(connection, this.unconfirmed);
-      if (!this.current(connection)) return;
-      this.update({ status: 'online' });
+      this.activate(connection);
+      return;
     } else if (event.type === 'closed') {
       const terminal = isTerminalChatClose(event.reason);
       if (terminal) {
@@ -491,6 +524,16 @@ export class ChatSession {
         this.wanted = false;
       }
       this.update({ status: terminal ? 'error' : 'reconnecting', error: event.reason });
+    } else if (connection.grant && event.type === 'lease') {
+      const remaining = connection.deadline - this.environment.now();
+      if (remaining <= 0 || !event.validForMs || (connection.grant.staff && event.staff === false)) {
+        // A demotion invalidates any staff data held under the provisional grant.
+        connection.transport.close();
+      } else {
+        if (event.validForMs < remaining) this.expire(connection, event.validForMs);
+        if (event.staff !== undefined) connection.grant.staff = event.staff;
+      }
+      return;
     } else if (!connection.confirmed) {
       this.fail(connection, 'invalid_response');
       return;

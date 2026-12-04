@@ -41,7 +41,7 @@ test('a required WASM stream must compile before admission and can be retried', 
   firstResponse.resolve(
     new Response('invalid module', { headers: { 'Content-Type': 'application/wasm' } }),
   );
-  assert.deepEqual(await concurrent, ['network', 'network']);
+  assert.deepEqual(await concurrent, ['chat_wasm_compile', 'chat_wasm_compile']);
   assert.equal(admissions, 0);
   assert.equal(requests, 1);
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { PrivateSendStep } from '../../model/chat-delivery';
 import type { ChatGameSessions } from '../../model/chat-destination';
 import { isValidChatInput } from '../../model/chat-protocol';
 import {
@@ -222,6 +223,7 @@ export class PrivateIdentity {
     targetName: string,
     text: string,
     endpoints: z.infer<typeof member>[],
+    report?: (step: PrivateSendStep) => void,
   ): Promise<PrivatePacket> {
     const publicKey = encode(this.publicKey);
     const sender = endpoints.find((e) => e.playerUuid === this.owner && e.key === publicKey);
@@ -237,6 +239,7 @@ export class PrivateIdentity {
     )
       throw new Error('private_key_unverified');
     this.lifetime.signal.throwIfAborted();
+    report?.({ stage: 'verifyPrekeys' });
     const recipients = endpoints.map((e) => this.verifyPrekey(e));
     const binding = context(
       'MIK private message v1',
@@ -247,6 +250,7 @@ export class PrivateIdentity {
       requestId,
       this.fingerprint,
     );
+    report?.({ stage: 'encryptBody' });
     const raw = crypto.getRandomValues(new Uint8Array(32));
     const plaintext = utf8.encode(text);
     try {
@@ -263,6 +267,7 @@ export class PrivateIdentity {
         ),
       );
       const bodyDigest = await hash(join(binding, body));
+      report?.({ stage: 'wrapKeys' });
       const results = await Promise.allSettled(
         recipients.map(async ({ fingerprint, key: kem, keyId }) => {
           const box = await createChatSender(
@@ -287,6 +292,7 @@ export class PrivateIdentity {
         wrapped.map((w) => w.entry),
       );
       this.lifetime.signal.throwIfAborted();
+      report?.({ stage: 'signEnvelope' });
       return {
         type: 'privateSend',
         requestId,

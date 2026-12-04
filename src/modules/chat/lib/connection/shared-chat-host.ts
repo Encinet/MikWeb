@@ -77,9 +77,9 @@ export class SharedChatHost {
           }
           this.broadcast({ type: 'event', event });
         },
-        onDisconnect: () => { this.clearCachedEvents(); this.broadcast({ type: 'disconnect' }); },
+        onDisconnect: (code, error) => { this.clearCachedEvents(); this.broadcast({ type: 'disconnect', code, error }); },
         onRefreshAccount: () => this.broadcast({ type: 'refresh' }),
-        onDeliveryTimeout: requestId => this.broadcast({ type: 'timeout', requestId }),
+        onDeliveryTimeout: (requestId, cause) => this.broadcast({ type: 'timeout', requestId, cause }),
         onLease: deadline => this.broadcast({ type: 'lease', deadline }),
       });
       this.session.retry();
@@ -113,7 +113,9 @@ export class SharedChatHost {
         break;
       case 'cancel': this.ports.get(port)?.get(cmd.id)?.(); break;
       case 'send': {
-        const sent = session.send(cmd.destination, cmd.text, cmd.requestId, cmd.game);
+        const sent = session.send(cmd.destination, cmd.text, cmd.requestId, cmd.game, (requestId, step) => {
+          if (this.ports.has(port)) postUpdate(port, { type: 'privateSendStep', requestId, step });
+        });
         if (!sent.ok) postUpdate(port, { type: 'event', event: {
           type: 'error', requestId: cmd.requestId, error: sent.error ?? 'connection_failed',
         } });

@@ -29,7 +29,7 @@ import {
 import type { ChatConnection } from '@/modules/chat/model/chat-connection';
 import { isTerminalChatClose } from '@/modules/chat/model/chat-connection';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
-import { acceptChatDelivery, unconfirmedChatDeliveries } from '@/modules/chat/model/chat-delivery';
+import { acceptChatDelivery, recordPrivateSendStep, unconfirmedChatDeliveries } from '@/modules/chat/model/chat-delivery';
 import type { ChatDestination, ChatGameDelivery } from '@/modules/chat/model/chat-destination';
 import type {
   ChatAccess,
@@ -180,16 +180,18 @@ export function useWebChat() {
     };
   }, []);
 
-  const releaseConnection = useCallback(() => {
+  const releaseConnection = useCallback((code?: number, error?: string) => {
     invalidateHistoryReads();
     liveProgress.current = {};
     resyncAfterPage.current.clear();
     serverPages.current = {};
     setServerHistory({});
     setPresence(null);
+    const at = Date.now();
     setPending((current) =>
       current.map((message) =>
-        message.status === 'sending' ? { ...message, status: 'unknown' } : message,
+        message.status === 'sending' ? recordPrivateSendStep({ ...message, status: 'unknown' },
+          { stage: 'disconnected', at, code: code ?? error }) : message,
       ),
     );
   }, [invalidateHistoryReads]);
@@ -537,14 +539,18 @@ export function useWebChat() {
       onConnection: setConnection,
       onDisconnect: releaseConnection,
       onRefreshAccount: refreshAccount,
-      onDeliveryTimeout: (requestId) =>
+      onPrivateSendStep: (requestId, step) => setPending(existing =>
+        existing.map(item => item.requestId === requestId ? recordPrivateSendStep(item, step) : item)),
+      onDeliveryTimeout: (requestId, cause = 'timeout') => {
+        const at = Date.now();
         setPending((existing) =>
           existing.map((item) =>
             item.requestId === requestId && item.status === 'sending'
-              ? { ...item, status: 'unknown' }
+              ? recordPrivateSendStep({ ...item, status: 'unknown' }, { stage: cause, at })
               : item,
           ),
-        ),
+        );
+      },
       onEvent: (event, current) => {
         switch (event.type) {
           case 'authorized':
@@ -621,21 +627,27 @@ export function useWebChat() {
             }
             break;
           }
-          case 'accepted':
+          case 'accepted': {
+            const at = Date.now();
             setPending((existing) =>
-              acceptChatDelivery(existing, event.requestId, event.messageId),
+              acceptChatDelivery(existing, event.requestId, event.messageId).map(item =>
+                item.requestId === event.requestId ? recordPrivateSendStep(item, { stage: 'accepted', at }) : item),
             );
             break;
-          case 'error':
+          }
+          case 'error': {
+            const at = Date.now();
             setPending((existing) =>
               existing.map((item) =>
                 item.requestId === event.requestId
-                  ? { ...item, status: 'failed', error: event.error }
+                  ? recordPrivateSendStep({ ...item, status: 'failed', error: event.error },
+                    { stage: 'error', code: event.error, at })
                   : item,
               ),
             );
             if (!event.requestId) setError(event.error);
             break;
+          }
           case 'closed':
             if (isTerminalChatClose(event.reason)) {
               setMessages([]);
@@ -793,6 +805,7 @@ export function useWebChat() {
   const send = useCallback(
     (destination: ChatDestination, text: string, retryId?: string, game?: ChatGameDelivery): boolean => {
       if (historyAccess.current !== 'ready') return false;
+      const createdAt = Date.now();
       const result = session.current?.send(destination, text, retryId, game);
       if (!result?.ok) {
         if (result?.error) setError(result.error);
@@ -805,8 +818,11 @@ export function useWebChat() {
           requestId: result.requestId,
           destination,
           text: result.text,
-          createdAt: Date.now(),
+          createdAt,
           status: 'sending',
+          ...(destination.channel === 'private' && {
+            diagnostics: { via: result.via ?? 'page', steps: [{ stage: 'started', at: createdAt }] },
+          }),
         },
       ]);
       return true;

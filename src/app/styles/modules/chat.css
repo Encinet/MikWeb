@@ -627,6 +627,23 @@ button.chat-icon-button:not(:disabled):active {
   gap: 0.3rem;
   min-height: 32px;
 }
+.chat-send-diagnostics {
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--theme-text-muted-strong);
+  font-size: 0.75rem;
+}
+.chat-send-diagnostics summary {
+  width: fit-content;
+  padding-block: 0.25rem;
+  cursor: pointer;
+}
+.chat-send-diagnostics pre {
+  margin-block: 0.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .chat-scroll-actions {
   position: absolute;
   inset: auto auto calc(var(--chat-bottom-inset, 0px) + 0.75rem) 50%;

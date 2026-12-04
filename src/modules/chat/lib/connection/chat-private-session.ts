@@ -1,5 +1,6 @@
 import { isRecord } from '@/shared/lib/is-record';
 
+import type { PrivateSendStep } from '../../model/chat-delivery';
 import type { ChatGameDelivery } from '../../model/chat-destination';
 import {
   privateDelivery,
@@ -15,7 +16,17 @@ type Pending = {
   text: string;
   game?: ChatGameDelivery;
   sealing: boolean;
+  report?: (step: PrivateSendStep) => void;
 };
+
+// Browser and HPKE errors can include application input in their message. Report the exception class.
+function privateFailureCode(error: unknown) {
+  if (!(error instanceof Error)) return 'Error';
+  if (['private_key_unverified', 'invalid_chat_key', 'invalid_game_key', 'chat_not_writable', 'invalid_endpoint'].includes(error.message))
+    return error.message;
+  return /^[A-Za-z]{1,32}Error$/.test(error.name) ? error.name : 'Error';
+}
+
 export class PrivateSession {
   private ready = false;
   private closed = false;
@@ -26,7 +37,7 @@ export class PrivateSession {
 
   constructor(
     private readonly identity: PrivateIdentity,
-    private wire: (r: PrivateRequest) => void,
+    private wire: (r: PrivateRequest, written?: () => void) => void,
     private emit: (event: unknown) => void,
   ) {}
 
@@ -36,12 +47,13 @@ export class PrivateSession {
     }
   }
 
-  send(id: string, target: string, name: string, text: string, game?: ChatGameDelivery) {
+  send(id: string, target: string, name: string, text: string, game?: ChatGameDelivery, report?: Pending['report']) {
     if (this.closed || (!game && !this.ready) || this.pending.size >= 8 || this.pending.has(id))
       throw new Error('chat_busy');
-    this.pending.set(id, { target, name, text, game, sealing: false });
+    const pending: Pending = { target, name, text, game, sealing: false, report };
+    this.pending.set(id, pending);
     try {
-      this.wire(
+      this.write(pending,
         game && !game.onlyWhenWebOffline
           ? { type: 'privateGamePrepare', requestId: id, targetUuid: target, sessions: game.sessions }
           : { type: 'privateEndpoints', requestId: id, targetUuid: target },
@@ -50,6 +62,14 @@ export class PrivateSession {
       this.forget(id);
       throw error;
     }
+  }
+
+  private write(pending: Pending, request: Extract<PrivateRequest, { requestId: string }>) {
+    const stage = request.type === 'privateEndpoints' ? 'directorySent' :
+      request.type === 'privateGamePrepare' ? 'gameKeySent' : 'submitted';
+    this.wire(request, () => {
+      if (this.pending.get(request.requestId) === pending) pending.report?.({ stage });
+    });
   }
 
   private readonly renew = () => {
@@ -65,7 +85,8 @@ export class PrivateSession {
     this.pending.delete(id);
   }
 
-  private fail(id: string, error: string) {
+  private fail(id: string, error: string, cause: unknown) {
+    this.pending.get(id)?.report?.({ stage: 'localError', code: privateFailureCode(cause) });
     this.forget(id);
     if (!this.closed) this.emit({ type: 'error', requestId: id, error });
   }
@@ -82,20 +103,23 @@ export class PrivateSession {
       const p = this.pending.get(id);
       if (!p?.game || p.game.onlyWhenWebOffline || p.target !== event.targetUuid || p.sealing) return true;
       p.sealing = true;
+      p.report?.({ stage: 'encryptingGame' });
       const sessions = p.game.sessions;
       void sealGameCopy(event.key, p.text)
         .then((sealed) => {
-          if (!this.closed && this.pending.get(id) === p)
-            this.wire({
+          if (!this.closed && this.pending.get(id) === p) {
+            p.report?.({ stage: 'encrypted' });
+            this.write(p, {
               type: 'privateGameSend',
               requestId: id,
               targetUuid: p.target,
               sessions,
               sealed,
             });
+          }
         })
-        .catch(() => {
-          if (this.pending.get(id) === p) this.fail(id, 'private_required');
+        .catch((cause) => {
+          if (this.pending.get(id) === p) this.fail(id, 'private_required', cause);
         });
       return true;
     }
@@ -104,14 +128,20 @@ export class PrivateSession {
       const p = this.pending.get(dir.requestId);
       if (p?.target !== dir.targetUuid || (p.game && !p.game.onlyWhenWebOffline) || p.sealing) return true;
       p.sealing = true;
+      p.report?.({ stage: 'directoryReceived', endpoints: dir.endpoints.length });
       void this.identity
-        .seal(dir.requestId, p.target, p.name, p.text, dir.endpoints)
-        .then((packet) => {
-          if (!this.closed && this.pending.get(dir.requestId) === p) this.wire(packet);
+        .seal(dir.requestId, p.target, p.name, p.text, dir.endpoints, step => {
+          if (this.pending.get(dir.requestId) === p) p.report?.(step);
         })
-        .catch(() => {
+        .then((packet) => {
+          if (!this.closed && this.pending.get(dir.requestId) === p) {
+            p.report?.({ stage: 'encrypted' });
+            this.write(p, packet);
+          }
+        })
+        .catch((cause) => {
           if (this.pending.get(dir.requestId) === p)
-            this.fail(dir.requestId, 'private_key_unverified');
+            this.fail(dir.requestId, 'private_key_unverified', cause);
         });
       return true;
     }
@@ -156,9 +186,9 @@ export class PrivateSession {
         const { sessions } = p.game;
         p.game = { sessions };
         try {
-          this.wire({ type: 'privateGamePrepare', requestId: id, targetUuid: p.target, sessions });
-        } catch {
-          this.fail(id, 'chat_busy');
+          this.write(p, { type: 'privateGamePrepare', requestId: id, targetUuid: p.target, sessions });
+        } catch (cause) {
+          this.fail(id, 'chat_busy', cause);
         }
         return true;
       }

@@ -365,6 +365,7 @@ export function ChatWorkspace({
     // Match the workspace's split-view breakpoint; narrow screens return to the message.
     if (!window.matchMedia('(min-width: 1180px)').matches) setPanel(null);
   };
+  const wasmError = chat.connection.error?.startsWith('chat_wasm_') ? chat.connection.error : undefined;
   if (!workspaceVisible) {
     const { connection } = chat;
     const failed = connection.status === 'error';
@@ -375,7 +376,7 @@ export function ChatWorkspace({
         message={
           failed
             ? errorText(connection.error)
-            : t(limited ? 'connection.rateLimited' : chatConnectionLabel(connection))
+            : wasmError ? errorText(wasmError) : t(limited ? 'connection.rateLimited' : chatConnectionLabel(connection))
         }
       >
         {failed || (connection.status === 'reconnecting' && !limited) ? (
@@ -443,7 +444,7 @@ export function ChatWorkspace({
   const connectionMessage =
     chat.connection.error === 'rate_limited'
       ? t('connection.rateLimited')
-      : chat.connection.status === 'error'
+      : wasmError ? errorText(wasmError) : chat.connection.status === 'error'
         ? errorText(chat.connection.error)
         : null;
   const searchArchiveRevision = allHistory

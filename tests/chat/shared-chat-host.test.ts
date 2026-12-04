@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { PageCommand, WorkerUpdate } from '@/modules/chat/lib/connection/chat-port';
 import type {
   ChatHistoryPage,
+  ChatSession,
   ChatSessionEvent,
   ChatSessionObserver,
 } from '@/modules/chat/lib/connection/chat-session';
@@ -17,7 +18,7 @@ import { message, OWNER, PEER } from './fixtures';
 
 const scope = 'a'.repeat(64);
 
-function fixture() {
+function fixture(send: ChatSession['send'] = () => ({ ok: false })) {
   const sessions: {
     owner: string;
     scope: string;
@@ -42,7 +43,7 @@ function fixture() {
       stop: () => {
         session.stopped = true;
       },
-      send: () => ({ ok: false }),
+      send,
       readHistories: (queries, signal) =>
         queries.map(
           () =>
@@ -109,6 +110,28 @@ function page(channel: 'public' | 'staff'): ChatHistoryPage {
     checkpoint: 'x'.repeat(91),
   };
 }
+
+test('private send diagnostics go only to the tab that issued the request', async () => {
+  const { host } = fixture((_destination, text, id, _game, report) => {
+    report?.(id!, { stage: 'wrapKeys', at: 123 });
+    return { ok: true, requestId: id!, text };
+  });
+  const first = tab(host), second = tab(host);
+  try {
+    for (const view of [first, second]) await view.command({ type: 'attach', owner: OWNER, scope });
+    const id = crypto.randomUUID();
+    await first.command({ type: 'send', destination: { channel: 'private', targetUuid: PEER, name: 'Peer' },
+      text: 'private text', requestId: id });
+    await Promise.all([first.drain(), second.drain()]);
+    assert.deepEqual(first.updates.filter(x => x.type === 'privateSendStep'), [
+      { type: 'privateSendStep', requestId: id, step: { stage: 'wrapKeys', at: 123 } },
+    ]);
+    assert.ok(!second.updates.some(x => x.type === 'privateSendStep'));
+  } finally {
+    first.close();
+    second.close();
+  }
+});
 
 test('two pages share a history read and release it only after its last subscriber leaves', async () => {
   const { host, reads, sessions } = fixture();

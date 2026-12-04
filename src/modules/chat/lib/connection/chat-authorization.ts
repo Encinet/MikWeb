@@ -56,5 +56,8 @@ export async function authorizeChat(
     signal,
   );
   if (!response.ok) return denial(response, signal);
+  const body: unknown = await response.json();
+  signal.throwIfAborted();
+  if (!isRecord(body) || body.ok !== true) throw new Error('invalid_response');
   return { ok: true };
 }

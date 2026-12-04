@@ -1,5 +1,6 @@
 import type { HistoryLease } from '../history/chat-history';
 import type { ChatConnection } from '../../model/chat-connection';
+import type { TimedPrivateSendStep } from '../../model/chat-delivery';
 import type { ChatDestination, ChatGameDelivery } from '../../model/chat-destination';
 import type { ChatMessage } from '../../model/chat-protocol';
 import type { ChatHistoryPage, ChatHistoryQuery, ChatSession, ChatSessionEvent } from './chat-session';
@@ -20,9 +21,11 @@ export type PageCommand =
 export type WorkerUpdate =
   | { type: 'connection'; state: ChatConnection }
   | { type: 'event'; event: ChatSessionEvent }
-  | { type: 'disconnect' | 'refresh' | 'probe' }
+  | { type: 'refresh' | 'probe' }
+  | { type: 'disconnect'; code?: number; error?: string }
+  | { type: 'privateSendStep'; requestId: string; step: TimedPrivateSendStep }
   | { type: 'lease'; deadline: number }
-  | { type: 'timeout'; requestId: string }
+  | { type: 'timeout'; requestId: string; cause?: 'timeout' | 'trackingLimit' }
   | { type: 'page'; id: number; index: number; page?: ChatHistoryPage; error?: string }
   | { type: 'stored'; id: number; saved?: boolean | 'evicted'; error?: string };
 

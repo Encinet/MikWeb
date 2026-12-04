@@ -1,6 +1,16 @@
 import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 
+export interface PrivateSendStep {
+  stage: 'started' | 'directorySent' | 'gameKeySent' | 'directoryReceived' | 'verifyPrekeys' |
+    'encryptBody' | 'wrapKeys' | 'signEnvelope' | 'encryptingGame' |
+    'encrypted' | 'submitted' | 'localError' | 'error' | 'accepted' | 'timeout' | 'trackingLimit' | 'disconnected';
+  endpoints?: number;
+  code?: string | number;
+}
+export type TimedPrivateSendStep = PrivateSendStep & { at: number };
+export type PrivateSendObserver = (requestId: string, step: TimedPrivateSendStep) => void;
+
 export interface PendingChatMessage {
   requestId: string;
   destination: ChatDestination;
@@ -9,11 +19,18 @@ export interface PendingChatMessage {
   status: 'sending' | 'accepted' | 'unknown' | 'failed';
   messageId?: string;
   error?: string;
+  diagnostics?: { via: 'page' | 'worker'; steps: TimedPrivateSendStep[] };
 }
 
 export type ChatSendResult =
-  | { ok: true; requestId: string; text: string }
+  | { ok: true; requestId: string; text: string; via?: 'worker' }
   | { ok: false; error?: string };
+
+export function recordPrivateSendStep(message: PendingChatMessage, step: TimedPrivateSendStep): PendingChatMessage {
+  const trace = message.diagnostics;
+  if (!trace || trace.steps.some(previous => previous.stage === step.stage)) return message;
+  return { ...message, diagnostics: { ...trace, steps: [...trace.steps, step] } };
+}
 
 /** An acknowledgement changes delivery state; the local line stays until its full record arrives. */
 export function acceptChatDelivery(

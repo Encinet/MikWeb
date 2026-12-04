@@ -199,7 +199,7 @@ class SharedPageChat implements PageChatSession {
   private receive(update: WorkerUpdate) {
     switch (update.type) {
       case 'connection': this.connection(update.state); break;
-      case 'disconnect': this.reset(); this.observer.onDisconnect(); break;
+      case 'disconnect': this.reset(); this.observer.onDisconnect(update.code, update.error); break;
       case 'refresh': this.observer.onRefreshAccount(); break;
       case 'probe':
         this.probing = false;
@@ -210,7 +210,8 @@ class SharedPageChat implements PageChatSession {
         this.watch();
         this.observer.onLease?.(update.deadline);
         break;
-      case 'timeout': this.observer.onDeliveryTimeout(update.requestId); break;
+      case 'timeout': this.observer.onDeliveryTimeout(update.requestId, update.cause); break;
+      case 'privateSendStep': this.observer.onPrivateSendStep?.(update.requestId, update.step); break;
       case 'event': {
         const event = update.event;
         if (event.type === 'authorized' || event.type === 'permissions') this.staff = event.staff;
@@ -249,7 +250,7 @@ class SharedPageChat implements PageChatSession {
     if (destination.channel === 'staff' && !this.staff) return { ok: false, error: 'staff_required' };
     const requestId = retryId ?? crypto.randomUUID();
     this.post({ type: 'send', destination, text: value, requestId, ...(game && {game}) });
-    return { ok: true, requestId, text: value };
+    return { ok: true, requestId, text: value, ...(destination.channel === 'private' && { via: 'worker' as const }) };
   }
 
   readHistory(query: ChatHistoryQuery, signal?: AbortSignal) { return this.readHistories([query], signal)[0]; }

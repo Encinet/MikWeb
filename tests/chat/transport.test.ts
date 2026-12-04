@@ -26,14 +26,16 @@ const rawId = new Uint8Array(32).fill(7);
 const id = Buffer.from(rawId).toString('base64url');
 
 class Socket {
+  static readonly CLOSING = 2;
   static instance: Socket;
   static created = Promise.withResolvers<Socket>();
   binaryType = 'blob';
   protocol = CHAT_PROTOCOL_VERSION;
   bufferedAmount = 0;
+  readyState = 1;
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   writes: Uint8Array<ArrayBuffer>[] = [];
   private changed = Promise.withResolvers<void>();
@@ -164,6 +166,7 @@ test('authenticates both directions and multiplexes history without the newer Pr
     await ready.promise;
     assert.equal(transport.channelBinding, binding);
     assert.deepEqual(events, [{ type: 'hello', connectionId: id }, { type: 'authorized' }]);
+    assert.deepEqual(transport.confirmAuthorization(), []);
 
     const replies: unknown[] = [];
     const cancel = new AbortController();
@@ -209,6 +212,68 @@ test('authenticates both directions and multiplexes history without the newer Pr
     await closed;
   } finally {
     transport.close();
+  }
+});
+
+test('provisional traffic stays ordered and bounded while authorization controls remain observable', async () => {
+  for (const limit of ['accept', 'records', 'bytes', 'socket close'] as const) {
+    const peer = await connect();
+    const { transport, socket } = peer;
+    try {
+      const server = await accept(peer);
+      const events: unknown[] = [];
+      const grant = Promise.withResolvers<void>();
+      const lease = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      transport.onclose = code => {
+        if (limit === 'socket close') assert.equal(code, 1001);
+        closed.resolve();
+      };
+      transport.onmessage = event => {
+        events.push(event);
+        if (events.length === 2) grant.resolve();
+        if ((event as { type: string }).type === 'lease') lease.resolve();
+      };
+      const deliver = async (event: unknown) => socket.receive(await server.seal(record(0, event)));
+      socket.receive(server.sign(await server.seal(rawId)));
+      await deliver({ type: 'authorized' });
+      await grant.promise;
+      assert.throws(() => transport.send({ type: 'receipts', requestIds: ['early'] }), /chat_not_writable/);
+      await assert.rejects(transport.history({ type: 'history', requestId: 'early', channel: 'public' },
+        new AbortController().signal, () => {}), /chat_not_writable/);
+      const snapshot = { type: 'presence', revision: 1 };
+      const delta = { type: 'presenceDelta', base: 1, revision: 2 };
+      if (limit === 'accept' || limit === 'socket close') {
+        await deliver(snapshot);
+        await deliver(delta);
+        await deliver({ type: 'lease', validForMs: 500 });
+        await lease.promise;
+        assert.deepEqual(events, [{ type: 'hello', connectionId: id }, { type: 'authorized' }, { type: 'lease', validForMs: 500 }]);
+        if (limit === 'accept') {
+          assert.deepEqual(transport.confirmAuthorization(), [snapshot, delta]);
+          assert.throws(() => transport.confirmAuthorization());
+        } else {
+          socket.readyState = Socket.CLOSING;
+          assert.equal(transport.readyState, 'closed');
+          assert.throws(() => transport.confirmAuthorization());
+          await deliver({ type: 'closed', reason: 'session_revoked' });
+          socket.onclose!(new CloseEvent('close', { code: 1001 }));
+          await closed.promise;
+          assert.deepEqual(events.at(-1), { type: 'closed', reason: 'session_revoked' });
+        }
+      } else {
+        const failures: unknown[] = [];
+        transport.onerror = failure => failures.push(failure);
+        const event = limit === 'records' ? snapshot : { type: 'message', text: 'x'.repeat(120 * 1024) };
+        for (let i = 0; i < (limit === 'records' ? 33 : 9); i++) await deliver(event);
+        await closed.promise;
+        assert.deepEqual(failures, ['protocol']);
+        assert.equal(events.length, 2);
+        assert.throws(() => transport.confirmAuthorization());
+      }
+    } finally {
+      transport.close();
+    }
   }
 });
 
@@ -310,7 +375,7 @@ test('denied and cancelled admissions open no WebSocket', async () => {
   early.close();
   const denied = new ChatTransport(async () => reason, pin);
   const closed = Promise.withResolvers<void>();
-  denied.onclose = closed.resolve;
+  denied.onclose = () => closed.resolve();
   denied.onerror = failure => assert.deepEqual(failure, reason);
   await closed.promise;
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof admit>>>();

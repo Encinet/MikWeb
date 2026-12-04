@@ -5,6 +5,7 @@ import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
 import { encode } from '@/modules/chat/lib/connection/chat-keys';
 import { PrivateSession } from '@/modules/chat/lib/connection/chat-private-session';
+import type { PrivateSendStep } from '@/modules/chat/model/chat-delivery';
 import {
   privateDelivery,
   PrivateIdentity,
@@ -58,8 +59,10 @@ test('a message with a game fallback stays encrypted once mikd supplies web reci
   const [alice, bob] = await Promise.all([OWNER, PEER].map((owner) => PrivateIdentity.open(owner)));
   const requests: PrivateRequest[] = [];
   const encrypted = Promise.withResolvers<PrivateRequest>();
-  const session = new PrivateSession(alice, (request) => {
+  const steps: PrivateSendStep[] = [];
+  const session = new PrivateSession(alice, (request, written) => {
     requests.push(request);
+    written?.();
     if (request.type === 'privateSend') encrypted.resolve(request);
   }, (event) => encrypted.reject(new Error(JSON.stringify(event))));
   t.after(() => {
@@ -72,7 +75,7 @@ test('a message with a game fallback stays encrypted once mikd supplies web reci
   session.send(id, PEER, 'Bob', 'Private', {
     sessions: { sender: '', target: PEER },
     onlyWhenWebOffline: true,
-  });
+  }, step => steps.push(step));
   assert.deepEqual(requests.at(-1), { type: 'privateEndpoints', requestId: id, targetUuid: PEER });
   assert.equal(session.receive({
     type: 'privateEndpoints',
@@ -86,8 +89,36 @@ test('a message with a game fallback stays encrypted once mikd supplies web reci
     })),
   }), true);
   await encrypted.promise;
+  assert.deepEqual(steps, [
+    { stage: 'directorySent' }, { stage: 'directoryReceived', endpoints: 2 }, { stage: 'verifyPrekeys' },
+    { stage: 'encryptBody' }, { stage: 'wrapKeys' }, { stage: 'signEnvelope' },
+    { stage: 'encrypted' }, { stage: 'submitted' },
+  ]);
   assert.equal(session.receive({ type: 'error', requestId: id, error: 'private_web_offline' }), false);
   assert.deepEqual(requests.map(({ type }) => type), ['privateRegister', 'privateEndpoints', 'privateSend']);
+});
+
+test('a WASM trap identifies the failing private stage without copying inputs or exception text', async (t) => {
+  const [alice, bob] = await Promise.all([OWNER, PEER].map(owner => PrivateIdentity.open(owner)));
+  const failure = Promise.withResolvers<unknown>();
+  const session = new PrivateSession(alice, (_request, written) => written?.(), failure.resolve);
+  t.after(() => { session.close(); bob.close(); });
+  const endpoints = [alice, bob].map(device => ({
+    playerUuid: device.owner, playerName: device === bob ? 'Bob' : 'Alice',
+    key: device.registration().key, prekey: device.prekey(),
+  }));
+  const secret = 'do not copy this text';
+  t.mock.method(await loadChatPqc(), 'verifyPrekey', () => { throw new WebAssembly.RuntimeError(secret); });
+  const steps: PrivateSendStep[] = [];
+  const id = crypto.randomUUID();
+  session.receive({ type: 'privateReady' });
+  session.send(id, PEER, 'Bob', secret, undefined, step => steps.push(step));
+  session.receive({ type: 'privateEndpoints', requestId: id, targetUuid: PEER, endpoints });
+  assert.deepEqual(await failure.promise, { type: 'error', error: 'private_key_unverified', requestId: id });
+  assert.deepEqual(steps, [
+    { stage: 'directorySent' }, { stage: 'directoryReceived', endpoints: 2 },
+    { stage: 'verifyPrekeys' }, { stage: 'localError', code: 'RuntimeError' },
+  ]);
 });
 
 test('signed device envelopes use independent, single-use ML-KEM keys even within one login', async (t) => {

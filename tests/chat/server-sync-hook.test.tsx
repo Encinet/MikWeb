@@ -22,6 +22,7 @@ import {
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 import { useWebChat } from '@/modules/chat/model/use-web-chat';
 import { ChatWorkspace } from '@/modules/chat/ui/chat-workspace';
+import { ChatDeliveryFeedback } from '@/modules/chat/ui/feedback/chat-delivery-feedback';
 import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 import { testPrivateChannel, message, OWNER, order, PEER, player } from './fixtures';
@@ -34,7 +35,8 @@ class Socket implements ChatSessionTransport {
   bufferedAmount = 0;
   channelBinding = 'test-key';
   constructor(readonly server: Server) {}
-  send(request: Parameters<ChatSessionTransport['send']>[0]) {
+  send(request: Parameters<ChatSessionTransport['send']>[0], written?: () => void) {
+    if (written) queueMicrotask(written);
     if (request.type === 'send') this.server.sends.push({socket:this,requestId:request.requestId,text:request.text});
     else if (request.type === 'privateGamePrepare') {
       this.server.sends.push({ socket: this, requestId: request.requestId, text: '', game: request.sessions });
@@ -48,6 +50,9 @@ class Socket implements ChatSessionTransport {
       }
       queueMicrotask(() => this.receive({ type: 'receipts', items }));
     }
+  }
+  confirmAuthorization() {
+    return this.server.sendPresence ? [{ type: 'presence', players: [], staffPlayers: [] }] : [];
   }
   private streams = new HistoryStreams();
   history(...[request, signal, receive]: Parameters<ChatSessionTransport['history']>) {
@@ -99,7 +104,6 @@ class Server {
           staff: this.staff,
           validForMs: 60_000,
         });
-        if (this.sendPresence) socket.receive({ type: 'presence', players: [], staffPlayers: [] });
       });
       return socket;
     },
@@ -724,4 +728,45 @@ test('an unconfirmed private send stays local across reconnect without a history
   await act(async () => server.release());
   await until(complete);
   assert.equal(state().messages.filter(record => record.id === 'committed-private').length, 0);
+});
+
+test('a stalled web-only send shows and copies its last observed stage after timeout', async (t) => {
+  function Feedback() {
+    current = useWebChat();
+    return current.pending.map(message => <ChatDeliveryFeedback key={message.requestId} message={message} onRestore={() => {}} />);
+  }
+  let expire: (() => void) | undefined;
+  const schedule = server.environment.schedule;
+  server.environment.schedule = (callback, delay) => {
+    if (delay !== 10_000) return schedule(callback, delay);
+    expire = callback;
+    return () => { expire = undefined; };
+  };
+  server.environment.privateSession = async (owner, wire, emit) => new PrivateSession(await PrivateIdentity.open(owner), wire, emit);
+  server.hold = false;
+  await mount(true, <NextIntlClientProvider locale="en" messages={translations}><Feedback /></NextIntlClientProvider>);
+  await until(complete);
+  const secret = 'private test message';
+  await act(async () => {
+    server.sockets[0].receive({ type: 'privateReady' });
+    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Peer' }, secret));
+  });
+  const details = document.querySelector('details')!;
+  assert.equal(details.open, false);
+  details.open = true;
+  assert.ok(expire);
+  await act(async () => expire?.());
+  assert.equal(state().pending[0].status, 'unknown');
+  assert.equal(document.querySelector('details'), details);
+  assert.equal(details.open, true);
+  const report = details.querySelector('pre')!.textContent!;
+  assert.ok(report.includes(state().pending[0].requestId));
+  assert.match(report, /Endpoint lookup handed to WebSocket/);
+  assert.match(report, /Send result timed out/);
+  assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
+  assert.ok(!report.includes(secret) && !report.includes(PEER));
+  let copied = '';
+  t.mock.method(navigator.clipboard, 'writeText', async (value: string) => { copied = value; });
+  await act(async () => details.querySelector('button')!.click());
+  assert.equal(copied, report);
 });

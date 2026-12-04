@@ -49,6 +49,8 @@ class Transport implements ChatSessionTransport {
     this.sent.push(JSON.stringify(value));
   }
 
+  confirmAuthorization() { return []; }
+
   private streams = new HistoryStreams();
   history(...[request, signal, receive]: Parameters<ChatSessionTransport['history']>) {
     return this.streams.run(request, signal, receive, () => this.sent.push(JSON.stringify(request)));
@@ -82,6 +84,7 @@ function harness(
   const events: { event: ChatSessionEvent; current: () => boolean }[] = [];
   const timedOut: string[] = [];
   let state: ChatConnection = { status: 'idle' };
+  let registrations = 0;
   let refreshes = 0;
   let disconnects = 0;
   const session = new ChatSession(
@@ -106,7 +109,10 @@ function harness(
         return transport;
       },
       authorize,
-      privateSession: testPrivateChannel,
+      privateSession: async (...args) => ({
+        ...await testPrivateChannel(...args),
+        connected() { registrations++; },
+      }),
       now: () => clock.now,
       schedule: clock.schedule,
       subscribeOnline: (callback) => {
@@ -120,14 +126,12 @@ function harness(
     transport.receive({ type: 'hello', connectionId: 'a'.repeat(43) });
     return transport;
   };
-  const online = (staff = false) => {
+  const grant = (transport: Transport, staff = false, validForMs = 60_000) =>
+    transport.receive({ type: 'authorized', playerUuid: OWNER, staff, validForMs });
+  const online = async (staff = false) => {
     const transport = hello();
-    transport.receive({
-      type: 'authorized',
-      playerUuid: OWNER,
-      staff,
-      validForMs: 60_000,
-    });
+    grant(transport, staff);
+    await until(() => state.status === 'online');
     return transport;
   };
   return {
@@ -138,7 +142,9 @@ function harness(
     events,
     timedOut,
     hello,
+    grant,
     online,
+    registrations: () => registrations,
     state: () => state,
     refreshes: () => refreshes,
     disconnects: () => disconnects,
@@ -150,6 +156,94 @@ async function until(check: () => boolean) {
   assert.ok(check(), 'The asynchronous operation did not settle');
 }
 
+test('only both grants open the session and register its private endpoint, in either order', async () => {
+  for (const httpFirst of [false, true]) {
+    const http = Promise.withResolvers<ChatAuthorizationResult>();
+    const h = harness(() => http.promise);
+    h.session.retry();
+    const socket = h.hello();
+    if (httpFirst) {
+      http.resolve({ ok: true });
+      await until(() => h.clock.timers.size === 1);
+    } else h.grant(socket, true, 3000);
+    assert.deepEqual(h.state(), { status: 'authorizing' });
+    assert.equal(h.session.accessDeadline, 0);
+    assert.equal(h.session.send({ channel: 'public' }, 'wait').ok, false);
+    assert.equal(h.session.send({ channel: 'private', targetUuid: PEER, name: 'Peer' }, 'wait').ok, false);
+    await assert.rejects(h.session.readHistory({ channel: 'public' }), /history_unavailable/);
+    assert.deepEqual(socket.sent, []);
+    assert.deepEqual(h.events, []);
+    assert.equal(h.registrations(), 0);
+
+    h.clock.advance(1000);
+    if (httpFirst) h.grant(socket, true, 3000);
+    else {
+      socket.receive({ type: 'lease', validForMs: 60_000 });
+      http.resolve({ ok: true });
+    }
+    await until(() => h.session.hasHistory);
+    const remaining = httpFirst ? 3000 : 2000;
+    assert.equal(h.session.accessDeadline, h.clock.now + remaining);
+    assert.deepEqual(h.events.map(({ event }) => event), [
+      { type: 'authorized', playerUuid: OWNER, staff: true, validForMs: remaining },
+    ]);
+    assert.equal(h.registrations(), 1);
+    h.clock.advance(remaining);
+    assert.equal(h.session.hasHistory, false);
+    h.session.stop();
+  }
+});
+
+test('denial, revocation and elapsed deadlines discard the provisional grant', async () => {
+  for (const cause of ['denial', 'closed', 'demotion', 'zero lease', 'expired', 'HTTP timeout'] as const) {
+    const http = Promise.withResolvers<ChatAuthorizationResult>();
+    const h = harness(() => http.promise);
+    h.session.retry();
+    const socket = h.hello();
+    h.grant(socket, true, cause === 'expired' ? 1000 : 60_000);
+    if (cause === 'closed') socket.receive({ type: 'closed', reason: 'session_revoked' });
+    if (cause === 'demotion') socket.receive({ type: 'lease', validForMs: 60_000, staff: false });
+    if (cause === 'zero lease') socket.receive({ type: 'lease', validForMs: 0 });
+    // Browser suspension can delay the scheduled close beyond the HTTP completion.
+    if (cause === 'expired') h.clock.now += 1000;
+    if (cause === 'HTTP timeout') h.clock.now += 8000;
+    http.resolve(cause === 'denial' ? { ok: false, status: 403, error: 'forbidden' } : { ok: true });
+    await until(() => socket.readyState === 'closed');
+    assert.equal(h.session.access, null, cause);
+    assert.equal(h.registrations(), 0, cause);
+    assert.ok(h.events.every(({ event }) => event.type === 'closed'), cause);
+    assert.deepEqual(socket.sent, []);
+    h.session.stop();
+  }
+});
+
+test('late HTTP success cannot register a stopped or replacement connection', async () => {
+  const first = Promise.withResolvers<ChatAuthorizationResult>();
+  const second = Promise.withResolvers<ChatAuthorizationResult>();
+  const requests: AbortSignal[] = [];
+  const h = harness((_id, _key, signal) => {
+    requests.push(signal);
+    return requests.length === 1 ? first.promise : second.promise;
+  });
+  h.session.retry();
+  h.grant(h.hello());
+  await until(() => requests.length === 1);
+  h.session.stop();
+  h.session.retry();
+  h.grant(h.hello());
+  await until(() => requests.length === 2);
+  assert.equal(requests[0].aborted, true);
+  first.resolve({ ok: true });
+  await first.promise;
+  assert.equal(h.state().status, 'authorizing');
+  assert.equal(h.registrations(), 0);
+  assert.deepEqual(h.events, []);
+  second.resolve({ ok: true });
+  await until(() => h.session.hasHistory);
+  assert.equal(h.registrations(), 1);
+  h.session.stop();
+});
+
 test('history requests and live traffic stay independent without Promise.withResolvers', async (t) => {
   const native = Object.getOwnPropertyDescriptor(Promise, 'withResolvers')!;
   t.after(() => Object.defineProperty(Promise, 'withResolvers', native));
@@ -157,7 +251,7 @@ test('history requests and live traffic stay independent without Promise.withRes
 
   const h = harness();
   h.session.retry();
-  const transport = h.online(true);
+  const transport = await h.online(true);
   const first = h.session.readHistory({ channel: 'public' });
   const second = h.session.readHistory({ channel: 'staff' });
   assert.equal(transport.sent.length, 2);
@@ -192,7 +286,7 @@ test('an empty delta reuses only the checkpoint from its matching incremental qu
   for (const cursor of [{ since }, { page, since }, {}, { since: 'invalid' }]) {
     const h = harness();
     h.session.retry();
-    const transport = h.online(false);
+    const transport = await h.online(false);
     const reading = h.session.readHistory({ channel: 'public', ...cursor });
     const request = JSON.parse(transport.sent[0]);
     assert.equal(request.since, cursor.page ? undefined : cursor.since);
@@ -213,7 +307,7 @@ test('bounded history pages accept 256 short messages and reject a larger page',
   for (const count of [256, 257]) {
     const h = harness();
     h.session.retry();
-    const transport = h.online(false);
+    const transport = await h.online(false);
     const reading = h.session.readHistory({ channel: 'public' });
     const request = JSON.parse(transport.sent[0]);
     transport.receive({
@@ -234,7 +328,7 @@ test('history never exposes another private conversation or staff content after 
   for (const downgrade of [false, true]) {
     const h = harness();
     h.session.retry();
-    const transport = h.online(true);
+    const transport = await h.online(true);
     const reading = h.session.readHistory({
       channel: downgrade ? 'staff' : 'public',
     });
@@ -263,7 +357,7 @@ test('history never exposes another private conversation or staff content after 
 test('history failures and late timed-out pages preserve the live connection and stopping cancels queued reads', async () => {
   const h = harness();
   h.session.retry();
-  const transport = h.online(false);
+  const transport = await h.online(false);
   await until(() => h.clock.timers.size === 1);
   const reading = h.session.readHistory({ channel: 'public' });
   const rejected = assert.rejects(reading, /history_unavailable/);
@@ -295,6 +389,15 @@ test('chat authorization with a missing scope stops before making an HTTP reques
     /invalid_chat_scope/,
   );
   assert.equal(request.mock.callCount(), 0);
+});
+
+test('a successful HTTP status must carry the MikData authorization confirmation', async (t) => {
+  const responses = [new Response(''), Response.json({ ok: false }), Response.json({ ok: true })];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift()!);
+  const authorize = () => authorizeChat('a'.repeat(43), 'test-channel-binding', new AbortController().signal, chatScope);
+  await assert.rejects(authorize());
+  await assert.rejects(authorize(), /invalid_response/);
+  assert.deepEqual(await authorize(), { ok: true });
 });
 
 test('network recovery uses the socket owner’s global event target and releases its listener', () => {
@@ -344,7 +447,7 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
     await until(() => readingBody);
     h.transports[0].close();
     h.session.recover();
-    h.online();
+    await h.online();
     await until(() => requests === 2);
     finishBody({ error: 'unauthenticated' });
     for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -374,7 +477,7 @@ test('a rate-limited reconnect waits for the cooldown and restores history acces
   t.after(() => h.session.stop());
 
   h.session.retry();
-  const first = h.online();
+  const first = await h.online();
   await until(() => h.clock.timers.size === 1);
   first.close();
   h.session.recover();
@@ -389,7 +492,7 @@ test('a rate-limited reconnect waits for the cooldown and restores history acces
 
   h.clock.advance(751);
   assert.equal(h.transports.length, 3);
-  h.online();
+  await h.online();
   assert.equal(h.session.hasHistory, true);
   await until(() => responses.length === 0);
   assert.equal(h.refreshes(), 0);
@@ -434,7 +537,7 @@ test('a stalled authorization response is aborted and the next attempt can conne
   assert.equal(first.readyState, 'closed');
   h.clock.advance(1750);
   assert.equal(h.transports.length, 2);
-  h.online();
+  await h.online();
   assert.equal(h.state().status, 'online');
 });
 
@@ -443,7 +546,7 @@ test('restored connectivity replaces a stale socket or pending handshake immedia
     const h = harness();
     t.after(() => h.session.stop());
     h.session.retry();
-    const first = authorized ? h.online() : h.transports[0];
+    const first = authorized ? await h.online() : h.transports[0];
     if (!authorized) first.readyState = 'connecting';
 
     h.session.recover();
@@ -452,7 +555,7 @@ test('restored connectivity replaces a stale socket or pending handshake immedia
     assert.equal(first.readyState, 'closed');
     assert.equal(h.transports.length, 2);
     assert.equal(h.state().status, 'reconnecting');
-    h.online();
+    await h.online();
     assert.equal(h.state().status, 'online');
     await until(() => h.clock.timers.size === 1);
     h.clock.advance(16_000);
@@ -495,7 +598,7 @@ test('manual retry aborts stalled authorization and preserves an authorized conn
   assert.equal(stalled?.aborted, true);
   assert.equal(h.transports.length, 2);
 
-  const second = h.online();
+  const second = await h.online();
   h.session.retry();
   assert.equal(h.transports.length, 2);
   assert.equal(second.readyState, 'open');
@@ -508,7 +611,7 @@ test('sending checks local permissions and capacity and leaves private delivery 
     h.session.retry();
     assert.equal(h.session.send({ channel: 'public' }, 'Too early').ok, false);
     assert.equal(h.transports[0].sent.length, 0);
-    const transport = h.online();
+    const transport = await h.online();
     assert.deepEqual(h.session.send({ channel: 'staff' }, 'Restricted'), {
       ok: false,
       error: 'staff_required',
@@ -566,11 +669,11 @@ test('sending checks local permissions and capacity and leaves private delivery 
   }
 });
 
-test('sending accepts 256 Unicode characters and rejects longer text before transmission', () => {
+test('sending accepts 256 Unicode characters and rejects longer text before transmission', async () => {
   const h = harness();
   try {
     h.session.retry();
-    const transport = h.online();
+    const transport = await h.online();
     for (const character of ['a', '草', '😀']) {
       const sent = transport.sent.length;
       assert.deepEqual(h.session.send({ channel: 'public' }, character.repeat(257)), {
@@ -587,11 +690,11 @@ test('sending accepts 256 Unicode characters and rejects longer text before tran
   }
 });
 
-test('disconnect recovery keeps one retry, invalidates old events and never resends messages', () => {
+test('disconnect recovery keeps one retry, invalidates old events and never resends messages', async () => {
   const h = harness();
   try {
     h.session.retry();
-    const first = h.online();
+    const first = await h.online();
     const lateMessage = first.onmessage;
     const guard = h.events[0].current;
     assert.ok(h.session.send({ channel: 'public' }, 'Only once').ok);
@@ -613,11 +716,11 @@ test('disconnect recovery keeps one retry, invalidates old events and never rese
   }
 });
 
-test('a revoked identity stops automatic retries while its cleanup guard survives socket closure', () => {
+test('a revoked identity stops automatic retries while its cleanup guard survives socket closure', async () => {
   const h = harness();
   try {
     h.session.retry();
-    const transport = h.online();
+    const transport = await h.online();
     transport.receive({ type: 'closed', reason: 'session_revoked' });
     const closed = h.events.at(-1);
     assert.equal(closed?.event.type, 'closed');
@@ -640,7 +743,7 @@ test('accepted, rejected and echoed sends cancel their deadlines while unconfirm
   const h = harness();
   try {
     h.session.retry();
-    const transport = h.online();
+    const transport = await h.online();
     await until(() => h.clock.timers.size === 1);
     const sent = ['Accepted', 'Rejected', 'Echoed', 'Unconfirmed'].map((text) =>
       h.session.send({ channel: 'public' }, text),
@@ -665,23 +768,24 @@ test('accepted, rejected and echoed sends cancel their deadlines while unconfirm
   }
 });
 
-test('stopping aborts authorization and cancels retries, watchdogs and outstanding send deadlines', async () => {
+test('stopping aborts provisional authorization and cancels retries and watchdogs', async () => {
   let authorizationSignal: AbortSignal | undefined;
   const h = harness(async (_id, _key, signal) => {
     authorizationSignal = signal;
     return new Promise(() => {});
   });
   h.session.retry();
-  const transport = h.online();
+  const transport = h.hello();
+  h.grant(transport);
   await until(() => authorizationSignal !== undefined);
-  const guard = h.events[0].current;
-  assert.ok(h.session.send({ channel: 'public' }, 'Pending').ok);
+  assert.equal(h.session.send({ channel: 'public' }, 'Pending').ok, false);
   assert.equal(authorizationSignal?.aborted, false);
   h.session.stop();
   assert.equal(authorizationSignal?.aborted, true);
   assert.equal(transport.readyState, 'closed');
   assert.equal(h.clock.timers.size, 0);
-  assert.equal(guard(), false);
+  assert.deepEqual(h.events, []);
+  assert.equal(h.registrations(), 0);
   h.clock.advance(100_000);
   assert.deepEqual(h.timedOut, []);
   assert.equal(h.transports.length, 1);
@@ -693,7 +797,7 @@ test('backend renewal updates permissions and expiry without another browser aut
   const h = harness(async () => { grants++; return { ok: true }; });
   try {
     h.session.retry();
-    const transport = h.online();
+    const transport = await h.online();
     await until(() => h.clock.timers.size === 1);
     h.clock.advance(45_000);
 
@@ -720,7 +824,7 @@ test('backend renewal updates permissions and expiry without another browser aut
   }
 });
 
-test('invalid traffic, mismatched identities and staff traffic after a downgrade fail closed', () => {
+test('invalid traffic, mismatched identities and staff traffic after a downgrade fail closed', async () => {
   for (const scenario of ['before-authorization', 'wrong-identity', 'downgraded-staff'] as const) {
     const h = harness();
     try {
@@ -736,7 +840,7 @@ test('invalid traffic, mismatched identities and staff traffic after a downgrade
           validForMs: 60_000,
         });
       } else {
-        const transport = h.online(true);
+        const transport = await h.online(true);
         transport.receive({ type: 'lease', validForMs: 60_000, staff: false });
         transport.receive({ type: 'message', message: message({ channel: 'staff' }) });
       }
@@ -757,11 +861,11 @@ test('invalid traffic, mismatched identities and staff traffic after a downgrade
   }
 });
 
-test('deferred message consumers lose access immediately when permissions or connections change', () => {
+test('deferred message consumers lose access immediately when permissions or connections change', async () => {
   const h = harness();
   try {
     h.session.retry();
-    const transport = h.online(true);
+    const transport = await h.online(true);
     const record = message({ channel: 'staff' });
     transport.receive({ type: 'message', message: record });
     const current = h.events.at(-1)?.current;
@@ -782,10 +886,10 @@ test('deferred message consumers lose access immediately when permissions or con
   }
 });
 
-test('social authors flow through an authorized session without disconnecting or entering player presence', () => {
+test('social authors flow through an authorized session without disconnecting or entering player presence', async () => {
   const h = harness();
   h.session.retry();
-  const transport = h.online();
+  const transport = await h.online();
   transport.receive({
     type: 'message',
     message: message({
@@ -798,10 +902,10 @@ test('social authors flow through an authorized session without disconnecting or
   h.session.stop();
 });
 
-test('presence deltas retain server order and recover a missing revision through a fresh connection', () => {
+test('presence deltas retain server order and recover a missing revision through a fresh connection', async () => {
   const h = harness();
   h.session.retry();
-  const transport = h.online(true);
+  const transport = await h.online(true);
   const self = {playerUuid:OWNER,name:'Owner',webConnections:1};
   const peer = {playerUuid:PEER,name:'é',gameSession:PEER,webConnections:0};
   transport.receive({type:'presence',players:[self,peer],staffPlayers:[PEER],revision:1});
@@ -818,7 +922,7 @@ test('presence deltas retain server order and recover a missing revision through
 test('resuming both archived channels shares one request and keeps changed and denied replies separate', async () => {
   const h = harness();
   h.session.retry();
-  const socket = h.online(true);
+  const socket = await h.online(true);
   const cursor = 'a'.repeat(91);
   const [changed, denied] = h.session.readHistories([
     { channel: 'public', since: cursor }, { channel: 'staff', since: cursor },
@@ -841,7 +945,7 @@ test('grouped replies reject unknown channels and discard only revoked staff his
   for (const demote of [false, true]) {
     const h = harness();
     h.session.retry();
-    const socket = h.online(true);
+    const socket = await h.online(true);
     const since = 'a'.repeat(91);
     const pages = h.session.readHistories([{ channel: 'public', since }, { channel: 'staff', since }]);
     const staffDenied = assert.rejects(pages[1]);
@@ -857,9 +961,11 @@ test('grouped replies reject unknown channels and discard only revoked staff his
 });
 
 test('reconnecting only requests receipts for archived channels', async () => {
-  const h = harness();
+  const reconnectGrant = Promise.withResolvers<ChatAuthorizationResult>();
+  let attempts = 0;
+  const h = harness(async () => ++attempts === 2 ? reconnectGrant.promise : { ok: true });
   h.session.retry();
-  const first = h.online(true);
+  const first = await h.online(true);
   first.receive({
     type: 'presence', players: [{ playerUuid: PEER, name: 'Alex', gameSession: PEER, webConnections: 0 }], staffPlayers: [],
   });
@@ -870,7 +976,12 @@ test('reconnecting only requests receipts for archived channels', async () => {
   assert.ok(privateSend.ok && missing.ok && restricted.ok);
   first.close();
   h.session.recover();
-  const second = h.online(false);
+  const second = h.hello();
+  h.grant(second);
+  await until(() => attempts === 2);
+  assert.deepEqual(second.sent, []);
+  reconnectGrant.resolve({ ok: true });
+  await until(() => h.session.hasHistory);
   assert.deepEqual(second.sent.map(line => JSON.parse(line)), [
     { type: 'receipts', requestIds: [missing.requestId] },
   ]);
@@ -881,14 +992,14 @@ test('reconnecting only requests receipts for archived channels', async () => {
   assert.equal(h.events.some(({event}) => event.type === 'error'), false);
   second.close();
   h.session.recover();
-  assert.deepEqual(h.online(false).sent, []);
+  assert.deepEqual((await h.online(false)).sent, []);
   h.session.stop();
 });
 
 test('a cancelled history query releases the channel immediately without releasing another channel', async () => {
   const h = harness();
   h.session.retry();
-  const socket = h.online(true);
+  const socket = await h.online(true);
   const controller = new AbortController();
   const cancelled = h.session.readHistory({ channel: 'public' }, controller.signal);
   const replacement = h.session.readHistory({ channel: 'public' });
@@ -910,7 +1021,7 @@ test('a page cannot advance its checkpoint before FIN or survive a trailing stre
   for (const ending of ['fin', 'reset', 'duplicate'] as const) {
     const h = harness();
     h.session.retry();
-    const socket = h.online(true);
+    const socket = await h.online(true);
     const end = Promise.withResolvers<void>();
     const since = 'a'.repeat(91);
     socket.history = async (request, _signal, receive) => {
@@ -940,7 +1051,7 @@ test('a server-busy channel retries alone after backoff and the wait is cancella
   for (const cancelWait of [true, false]) {
     const h = harness();
     h.session.retry();
-    const socket = h.online(true);
+    const socket = await h.online(true);
     const controller = new AbortController();
     const since = 'a'.repeat(91);
     const [quiet, busy] = h.session.readHistories([{channel: 'public', since}, {channel: 'staff', since}], controller.signal);
@@ -965,15 +1076,15 @@ test('a server-busy channel retries alone after backoff and the wait is cancella
   }
 });
 
-test('a busy reconnect receipt lookup retries only its original unresolved IDs', () => {
+test('a busy reconnect receipt lookup retries only its original unresolved IDs', async () => {
   const h = harness();
   h.session.retry();
-  const first = h.online();
+  const first = await h.online();
   const sent = h.session.send({ channel: 'public' }, 'ambiguous');
   assert.ok(sent.ok);
   first.close();
   h.session.recover();
-  const socket = h.online();
+  const socket = await h.online();
   socket.receive({ type: 'error', requestId: '', error: 'chat_busy' });
   const newer = h.session.send({ channel: 'public' }, 'new');
   assert.ok(newer.ok);
@@ -985,10 +1096,10 @@ test('a busy reconnect receipt lookup retries only its original unresolved IDs',
 });
 
 
-test('a web-only conversation rejects ordinary private frames and a relay-supplied encryption badge', () => {
+test('a web-only conversation rejects ordinary private frames and a relay-supplied encryption badge', async () => {
   const h = harness();
   h.session.retry();
-  const socket = h.online();
+  const socket = await h.online();
   const dm = message({channel:'private',targetUuid:OWNER,source:{kind:'web'}});
   socket.receive({type:'message',message:dm});
   assert.ok(h.events.some(({event}) => event.type === 'error' && event.error === 'private_required'));
