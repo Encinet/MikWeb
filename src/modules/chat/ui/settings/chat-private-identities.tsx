@@ -1,6 +1,6 @@
 'use client';
 
-import { Fingerprint, KeyRound, Monitor, Plus, RotateCw, Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Fingerprint, KeyRound, LockKeyhole, Monitor, Plus, RotateCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -36,6 +36,7 @@ export function ChatPrivateContact({
   const t = useTranslations('chat.privateIdentity');
   const describe = usePrivateError();
   const instructionId = useId();
+  const fingerprints = useRef<HTMLDetailsElement>(null);
   const [view, setView] = useState<Extract<IdentityView, { type: 'contact' }>>();
   const [error, setError] = useState<unknown>();
   const [expected, setExpected] = useState('');
@@ -56,87 +57,113 @@ export function ChatPrivateContact({
     return () => controller.abort();
   }, [ready, request, contact.uuid]);
 
-  const pin = view?.pin ?? 'unchecked';
-  const PinIcon = pin === 'verified' ? ShieldCheck : pin === 'changed' ? ShieldAlert : Shield;
+  const pin = view?.pin;
+  useEffect(() => {
+    if (pin === 'changed' && fingerprints.current) fingerprints.current.open = true;
+  }, [pin]);
+
   const failure = error ? <p className="chat-identity-error" role="alert">{describe(error)}</p> : null;
 
   return (
     <AppDialog
       isOpen
-      icon={<ShieldCheck size={20} aria-hidden="true" />}
-      title={t('verifyTitle', { name: contact.name })}
+      icon={<LockKeyhole size={20} aria-hidden="true" />}
+      title={t('securityTitle', { name: contact.name })}
       onClose={close}
       className="chat-identity-dialog"
     >
       <div className="chat-identity-settings">
-        {!ready ? <p className="chat-identity-notice" role="status">{describe('private_identity_unavailable')}</p> : null}
-        {ready && !view && !error ? <LoadingState message={t('checking')} /> : null}
-        {view?.other ? (
-          <form
-            className="chat-identity-card chat-identity-card--accent"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setChecking(true);
-              setError(undefined);
-              void request({ type: 'contact', owner: contact.uuid, fingerprint: expected.trim() })
-                .then((result) => {
-                  if (result.type === 'contact') setView(result);
-                  setExpected('');
-                })
-                .catch(setError)
-                .finally(() => setChecking(false));
-            }}
-          >
-            <header className="chat-identity-card-header">
-              <h3>{t('contactFingerprint')}</h3>
-              <span className="chat-identity-status" data-state={pin} role="status">
-                <PinIcon size={15} aria-hidden="true" />
-                {t(pin)}
-              </span>
-            </header>
-            <code className="chat-identity-value">{view.other}</code>
-            <p id={instructionId}>{t('verificationInstruction')}</p>
-            <label>
-              {t('verifiedFingerprint')}
-              <input
-                value={expected}
-                maxLength={64}
-                aria-describedby={instructionId}
-                spellCheck={false}
-                autoCapitalize="none"
-                autoComplete="off"
-                onChange={(event) => setExpected(event.target.value)}
-              />
-            </label>
-            {failure}
-            <div className="chat-identity-actions">
-              <button
-                type="submit"
-                className="ui-action-button ui-action-button--primary"
-                disabled={!ready || checking || expected.trim().length !== 64}
-                aria-busy={checking || undefined}
-              >
-                {checking ? <ProgressRing size="sm" /> : <ShieldCheck size={16} aria-hidden="true" />}
-                {t('verify')}
-              </button>
+        {pin === 'changed' ? (
+          <div className="chat-identity-warning" role="status">
+            <ShieldAlert size={18} aria-hidden="true" />
+            <div>
+              <strong>{t('changed')}</strong>
+              <p>{t('changedInstruction')}</p>
             </div>
-          </form>
-        ) : view ? (
+          </div>
+        ) : (
+          <section className="chat-identity-card chat-identity-card--accent">
+            <h3>{t('encryptionTitle')}</h3>
+            <p>{t('encryptionDescription')}</p>
+          </section>
+        )}
+        {!ready ? <p className="chat-identity-notice" role="status">{describe('private_identity_unavailable')}</p> : null}
+        {ready && !view && !error ? <LoadingState variant="inline" message={t('checking')} /> : null}
+        {view && !view.other ? (
           <p className="chat-identity-notice" role="status">{t('peerUnavailable')}</p>
         ) : null}
         {!view?.other && failure}
-        {view?.own && (
-          <section className="chat-identity-card">
-            <header className="chat-identity-card-header">
-              <h3>
-                <Fingerprint size={17} aria-hidden="true" />
-                {t('ownFingerprint')}
-              </h3>
-              <CopyButton value={view.own} label={t('copyFingerprint')} showLabel />
-            </header>
-            <code className="chat-identity-value">{view.own}</code>
-          </section>
-        )}
+        {view && (view.other || view.own) ? (
+          <details className="chat-identity-disclosure" ref={fingerprints}>
+            <summary>
+              <ChevronRight size={16} aria-hidden="true" />
+              <span>{t('fingerprints')}</span>
+              {pin === 'verified' ? (
+                <span className="chat-identity-status" data-state="verified" role="status">
+                  {t('verified')}
+                </span>
+              ) : null}
+            </summary>
+            <div className="chat-identity-disclosure-content">
+              {view.other ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setChecking(true);
+                    setError(undefined);
+                    void request({ type: 'contact', owner: contact.uuid, fingerprint: expected.trim() })
+                      .then((result) => {
+                        if (result.type === 'contact') setView(result);
+                        setExpected('');
+                      })
+                      .catch(setError)
+                      .finally(() => setChecking(false));
+                  }}
+                >
+                  <h3>{t('contactFingerprint')}</h3>
+                  <code className="chat-identity-value">{view.other}</code>
+                  <p id={instructionId}>{t('verificationInstruction')}</p>
+                  <label>
+                    {t('verifiedFingerprint')}
+                    <input
+                      value={expected}
+                      maxLength={64}
+                      aria-describedby={instructionId}
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      autoComplete="off"
+                      onChange={(event) => setExpected(event.target.value)}
+                    />
+                  </label>
+                  {failure}
+                  <div className="chat-identity-actions">
+                    <button
+                      type="submit"
+                      className="ui-action-button ui-action-button--primary"
+                      disabled={!ready || checking || expected.trim().length !== 64}
+                      aria-busy={checking || undefined}
+                    >
+                      {checking ? <ProgressRing size="sm" /> : <ShieldCheck size={16} aria-hidden="true" />}
+                      {t('verify')}
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+              {view.own ? (
+                <section>
+                  <header className="chat-identity-card-header">
+                    <h3>
+                      <Fingerprint size={17} aria-hidden="true" />
+                      {t('ownFingerprint')}
+                    </h3>
+                    <CopyButton value={view.own} label={t('copyFingerprint')} showLabel />
+                  </header>
+                  <code className="chat-identity-value">{view.own}</code>
+                </section>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
       </div>
     </AppDialog>
   );

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NextIntlClientProvider } from 'next-intl';
 import { act, useState } from 'react';
+import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';
 import { destinationKey } from '@/modules/chat/model/chat-destination';
 import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
@@ -69,6 +70,83 @@ test('only groups of encrypted private messages show a lock', async () => {
       [encrypted, encrypted, undefined, undefined, encrypted],
     );
     assert.equal(document.querySelector('[data-delivery="sending"]')?.getAttribute('aria-describedby'), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('a confirmed private send uses the normal message row and still offers debug details', async () => {
+  const browser = createBrowserEnvironment();
+  const destination = { channel: 'private', targetUuid: PEER, name: 'Alex' } as const;
+  const conversation = destinationKey(destination);
+  const createdAt = Date.now();
+  const send: PendingChatMessage = {
+    requestId: 'private-send',
+    destination,
+    text: 'Hello',
+    createdAt,
+    encrypted: true,
+    status: 'sending',
+    diagnostics: { via: 'page', steps: [{ stage: 'started', at: createdAt }] },
+  };
+  const confirmed = message({
+    id: 'confirmed-private',
+    requestId: send.requestId,
+    createdAt,
+    channel: 'private',
+    sender: player(OWNER, 'Owner'),
+    targetUuid: PEER,
+    encrypted: true,
+    content: [{ text: send.text }],
+  });
+
+  function Timeline({ sent }: { sent: boolean }) {
+    return (
+      <ChatMessageList
+        conversation={conversation}
+        destination={destination}
+        title={destination.name}
+        owner={OWNER}
+        name="Owner"
+        messages={sent ? [confirmed] : []}
+        pending={[sent ? { ...send, messageId: confirmed.id, status: 'decrypted' } : send]}
+        jump={null}
+        paused={false}
+        scroll={useChatScroll(conversation)}
+        onRead={() => {}}
+        onRestore={() => {}}
+        onJumpComplete={() => {}}
+        onMention={() => {}}
+        onPrivate={() => {}}
+        showActivity
+        historyStatus="current"
+      />
+    );
+  }
+  async function render(sent: boolean) {
+    await act(async () => browser.root.render(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
+        <Timeline sent={sent} />
+      </NextIntlClientProvider>,
+    ));
+  }
+
+  try {
+    await render(false);
+    const row = document.querySelector('.chat-message__line');
+    assert.ok(row);
+    assert.ok(row.querySelector('.chat-delivery-indicator'));
+
+    await render(true);
+    assert.equal(document.querySelector('[data-chat-message="confirmed-private"]'), row);
+    assert.equal(row.querySelectorAll('.chat-delivery-indicator').length, 0);
+    const menuTrigger = row.querySelector<HTMLButtonElement>('[data-chat-context-keyboard]');
+    assert.ok(menuTrigger);
+    await act(async () => menuTrigger.click());
+    assert.equal(
+      document.querySelector('[role="menuitem"][aria-haspopup="dialog"]')?.textContent,
+      translations.chat.diagnostics.view,
+    );
   } finally {
     await browser.close();
   }

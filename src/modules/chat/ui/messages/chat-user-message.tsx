@@ -61,8 +61,8 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
     message.source.kind === 'social'
       ? message.source.platformName
       : t(`source.${message.source.kind}`);
-  const delivery = message.kind === 'pending' ? message : feedback;
-  const diagnostics = delivery?.diagnostics;
+  const localSend = message.kind === 'pending' ? message : feedback;
+  const diagnostics = localSend?.diagnostics;
   const hasMenu = message.kind === 'user' || Boolean(diagnostics);
   const privacyLabel = isEncryptedChatMessage(message) ? t('privateEncryptedLabel') : null;
   const SourceIcon = message.source.kind === 'game' ? Gamepad2 : Globe;
@@ -190,8 +190,8 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                       : t(`translation.${translation.kind}`)}
                   </p>
                 ) : null}
-                {delivery ? (
-                  <ChatDeliveryFeedback message={delivery} onRestore={onRestore} />
+                {message.kind === 'pending' ? (
+                  <ChatDeliveryFeedback message={message} onRestore={onRestore} />
                 ) : null}
               </div>
             )}
@@ -201,10 +201,10 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
       {textToSelect !== null ? (
         <ChatMessageTextDialog text={textToSelect} onClose={() => setTextToSelect(null)} />
       ) : null}
-      {showDiagnostics && delivery && diagnostics ? (
+      {showDiagnostics && localSend && diagnostics ? (
         <ChatSendDiagnosticsDialog
-          requestId={delivery.requestId}
-          createdAt={delivery.createdAt}
+          requestId={localSend.requestId}
+          createdAt={localSend.createdAt}
           diagnostics={diagnostics}
           onClose={() => setShowDiagnostics(false)}
         />

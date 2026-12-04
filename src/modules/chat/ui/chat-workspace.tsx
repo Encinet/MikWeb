@@ -9,7 +9,6 @@ import {
   Search,
   Settings2,
   Shield,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -592,10 +591,15 @@ export function ChatWorkspace({
               <Search size={19} aria-hidden="true" />
             </button>
             {selected.channel === 'private' && (
-              <button type="button" className="chat-icon-button" aria-haspopup="dialog"
-                title={t('privateIdentity.verify')} aria-label={t('privateIdentity.verify')}
-                onClick={() => setIdentityContact({ uuid: selected.targetUuid, name: title })}>
-                <ShieldCheck size={19} aria-hidden="true" />
+              <button
+                type="button"
+                className="chat-icon-button"
+                aria-haspopup="dialog"
+                title={t('privateIdentity.security')}
+                aria-label={t('privateIdentity.security')}
+                onClick={() => setIdentityContact({ uuid: selected.targetUuid, name: title })}
+              >
+                <Shield size={19} aria-hidden="true" />
               </button>
             )}
             <button
