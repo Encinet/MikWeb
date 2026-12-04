@@ -21,10 +21,13 @@ import { ChatHistoryRequests, type ChatHistoryQuery, type ChatHistoryPage } from
 export type { ChatHistoryQuery, ChatHistoryPage } from './chat-history-requests';
 
 import type { PrivateSession } from './chat-private-session';
+import type { IdentityAction } from './private/identity';
 
 const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
 
-export type ChatSessionEvent = { type: 'permissions'; staff: boolean } | Exclude<
+export type ChatSessionEvent = { type: 'permissions'; staff: boolean }
+  | { type: 'privateReceipt'; requestId: string; messageId: string }
+  | Exclude<
   ChatServerEvent,
   { type: 'hello' | 'presenceDelta' | 'history' | 'historyCurrent' | 'receipts' | 'lease' }
 >;
@@ -52,7 +55,7 @@ export interface ChatSessionObserver {
   onRefreshAccount: () => void;
 }
 
-type PrivateChannel = Pick<PrivateSession, 'connected' | 'forget' | 'receive' | 'send' | 'close'>;
+type PrivateChannel = Pick<PrivateSession, 'connected' | 'forget' | 'identity' | 'receive' | 'send' | 'close'>;
 
 export interface ChatSessionEnvironment {
   createTransport: () => ChatSessionTransport;
@@ -73,9 +76,8 @@ export function browserChatEnvironment(chatScope: string): ChatSessionEnvironmen
     createTransport: () => new ChatTransport(signal => admitChat(chatScope, signal)),
     authorize: (id, key, signal) => authorizeChat(id, key, signal, chatScope),
     privateSession: async (owner, wire, emit) => {
-      const [{ PrivateSession }, { PrivateIdentity }] = await Promise.all([import('./chat-private-session'), import('./chat-private')]);
-      const identity = await PrivateIdentity.open(owner);
-      return new PrivateSession(identity, wire, emit);
+      const { PrivateSession } = await import('./chat-private-session');
+      return PrivateSession.open(owner, wire, emit);
     },
     now: () => Date.now(),
     schedule: (callback, delay) => {
@@ -143,6 +145,14 @@ export class ChatSession {
 
   get accessDeadline(): number {
     return this.access ? this.connection!.deadline : 0;
+  }
+
+  async privateIdentity(action: IdentityAction, signal?: AbortSignal) {
+    const connection = this.connection;
+    if (!connection?.private || !this.access) throw new Error('private_identity_unavailable');
+    const result = await connection.private.identity(action, signal);
+    if (!this.current(connection) || !this.access) throw new Error('private_identity_unavailable');
+    return result;
   }
 
   readHistory(query: ChatHistoryQuery, signal?: AbortSignal): Promise<ChatHistoryPage> {
@@ -235,7 +245,7 @@ export class ChatSession {
     const privateSend = destination.channel === 'private';
     try {
       if (destination.channel === 'private') {
-        if (!connection.private) return { ok: false, error: 'private_key_unverified' };
+        if (!connection.private) return { ok: false, error: 'private_local_preparing' };
         connection.private.send(requestId, destination.targetUuid, destination.name, value, game, step => {
           if (this.current(connection)) report?.(requestId, { ...step, at: this.environment.now() });
         });
@@ -248,6 +258,7 @@ export class ChatSession {
       connection.transport.close();
       return { ok: false };
     }
+    if (privateSend) return { ok: true, requestId, text: value };
     if (this.unconfirmed.size >= 20 && !this.unconfirmed.has(requestId)) {
       const oldest = this.unconfirmed.keys().next().value!;
       this.finishDelivery(oldest);
@@ -259,7 +270,6 @@ export class ChatSession {
       requestId,
       this.environment.schedule(() => {
         this.deliveries.delete(requestId);
-        if (privateSend) this.finishDelivery(requestId);
         if (this.current(connection)) this.observer.onDeliveryTimeout(requestId);
       }, 10_000),
     );
@@ -333,7 +343,7 @@ export class ChatSession {
     const request = { controller, cancelTimeout };
     connection.authorizing = request;
     try {
-      const privateSession = await this.environment.privateSession(this.owner, (r, written) => connection.transport.send(r, written),
+      const privateSession = await this.environment.privateSession(this.owner, (r, written, stillCurrent) => connection.transport.send(r, written, stillCurrent),
         e => this.receive(connection, e, true));
       if (!this.current(connection)) { privateSession.close(); return; }
       connection.private = privateSession;
@@ -373,12 +383,7 @@ export class ChatSession {
     connection.grant = undefined;
     connection.confirmed = true;
     connection.staff = grant.staff;
-    try {
-      connection.private!.connected();
-    } catch {
-      this.fail(connection, 'private_key_unverified');
-      return;
-    }
+    connection.private?.connected();
     this.attempts = 0;
     for (const [id, { channel }] of this.unconfirmed) {
       if (channel === 'staff' && !grant.staff) this.finishDelivery(id);
@@ -480,6 +485,18 @@ export class ChatSession {
     if (!local && connection.confirmed && this.environment.now() < connection.deadline) {
       try { if (connection.private?.receive(data)) return; }
       catch { this.fail(connection, 'invalid_response'); return; }
+    }
+    if (local && typeof data === 'object' && data && 'type' in data
+      && 'requestId' in data && typeof data.requestId === 'string') {
+      if (data.type === 'privateReceipt' && 'messageId' in data && typeof data.messageId === 'string') {
+        this.observer.onEvent({ type: 'privateReceipt', requestId: data.requestId, messageId: data.messageId },
+          () => this.current(connection));
+        return;
+      }
+      if (data.type === 'privateTimeout') {
+        this.observer.onDeliveryTimeout(data.requestId);
+        return;
+      }
     }
     const parsed = chatServerEventSchema.safeParse(data);
     if (!parsed.success) {

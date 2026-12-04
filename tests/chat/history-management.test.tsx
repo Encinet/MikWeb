@@ -43,6 +43,8 @@ function Harness() {
   return (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
       <ChatSettings
+        identity={{ ready: false, request: async () => ({ type: 'updated' }) }}
+        identityRecovery={{ pending: false, revision: 0, reauthenticate: () => {} }}
         chat={{
           historyLease: available ? lease : null,
           persist,
@@ -403,6 +405,12 @@ test('category navigation supports keyboard selection and preserves history filt
     button('Appearance').focus();
     Reflect.apply(button('Appearance').dispatchEvent, button('Appearance'), [
       new browser.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+    ]);
+  });
+  assert.equal(document.activeElement, button('Private Identity'));
+  await act(async () => {
+    Reflect.apply(button('Private Identity').dispatchEvent, button('Private Identity'), [
+      new browser.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
     ]);
   });
   await until(() => document.body.textContent?.includes('4 saved messages') === true);

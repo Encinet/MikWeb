@@ -10,7 +10,6 @@ export interface ChatGameSessions {
 
 export interface ChatGameDelivery {
   sessions: ChatGameSessions;
-  onlyWhenWebOffline?: true;
 }
 
 export function gameSessionsFor(

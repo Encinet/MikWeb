@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { HistoryStreams } from './history-stream-fixture';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, test } from 'node:test';
-import { act } from 'react';
+import { act, useState } from 'react';
+import type { AuthAccount } from '@/modules/auth/model/auth-types';
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
 import { PrivateSession } from '@/modules/chat/lib/connection/chat-private-session';
-import { PrivateIdentity, type PrivateRequest } from '@/modules/chat/lib/connection/chat-private';
+import type { PrivateRequest } from '@/modules/chat/lib/connection/private/format';
+import { loadChatPqc } from '@/modules/chat/wasm/chat-pqc';
 import type {
   ChatHistoryPage,
   ChatHistoryQuery,
@@ -309,12 +311,35 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   );
 });
 
-test('private messages can be submitted to an online game session with the web lock disabled', async (t) => {
+const fixtureManifests = new Map<string, object>();
+
+async function testPrivate(owner: string, wire: ConstructorParameters<typeof PrivateSession>[1],
+  emit: (event: unknown) => void) {
+  const pqc = await loadChatPqc();
+  const session = new PrivateSession(owner, (request, written, current) => {
+    if (request.type === 'privateIdentityRead') {
+      queueMicrotask(() => session.receive({
+        type: 'privateIdentityRead',
+        requestId: request.requestId,
+        entries: request.owners.map((player) => ({ owner: player, manifest: fixtureManifests.get(player) ?? null })),
+      }));
+    } else if (request.type === 'privateIdentityPublish') {
+      fixtureManifests.set(owner, request.manifest);
+      queueMicrotask(() => session.receive({ type: 'privateIdentityPublished', requestId: request.requestId }));
+    } else {
+      wire(request, written, current);
+    }
+  }, emit, pqc);
+  return session;
+}
+
+test('game-only private messages require an explicit readable-send selection', async (t) => {
   const requests: PrivateRequest[] = [];
-  server.environment.privateSession = async (owner, wire, emit) =>
-    new PrivateSession(await PrivateIdentity.open(owner), (request) => {
-      requests.push(request);
-      wire(request);
+  server.environment.privateSession = (owner, wire, emit) =>
+    testPrivate(owner, (request, written, current) => {
+      if (request.type !== 'privateIdentityRead' && request.type !== 'privateIdentityPublish')
+        requests.push(request);
+      wire(request, written, current);
     }, emit);
   const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
@@ -369,58 +394,119 @@ test('private messages can be submitted to an online game session with the web l
   assert.equal(send.disabled, false);
 
   await webConnections(0);
-  assert.equal(send.disabled, false);
-  assert.equal(send.type, 'submit');
-  assert.equal(send.getAttribute('aria-label'), translations.chat.send);
-  assert.equal(lock.disabled, true);
-  assert.equal(lock.dataset.state, 'unavailable');
-  await act(async () => lock.click());
-  assert.equal(lock.getAttribute('aria-pressed'), 'false');
-  assert.equal(input.value, draft);
-  const hint = form.querySelector('[role="status"]');
-  assert.ok(hint);
-  assert.ok(hint.classList.contains('sr-only'));
-  assert.equal(hint.textContent, translations.chat.privateWebOffline);
-  assert.equal(send.getAttribute('aria-describedby'), hint.id);
-  assert.equal(server.sends.length, 0);
-
-  await webConnections(1);
-  assert.equal(send.disabled, false);
-  assert.equal(send.getAttribute('aria-label'), translations.chat.send);
+  assert.equal(send.disabled, true);
   assert.equal(lock.disabled, false);
-  assert.equal(lock.getAttribute('aria-pressed'), 'true');
-  assert.equal(input.value, draft);
-  assert.equal(server.sends.length, 0);
-
-  await act(async () => {
-    socket.receive({ type: 'presenceDelta', base: revision, revision: ++revision, remove: [PEER], upsert: [] });
-  });
-  assert.equal(lock.disabled, true);
-  assert.equal(send.disabled, true);
-  assert.equal(input.value, draft);
-  assert.equal(hint.textContent, translations.chat.privateOffline);
-
-  await webConnections(0);
-  assert.equal(lock.disabled, true);
   assert.equal(lock.dataset.state, 'unavailable');
-  assert.equal(send.disabled, false);
+  const hint = form.querySelector('[role="status"]');
+  assert.equal(hint?.textContent, translations.chat.privateWebOffline);
   await submit();
-  const lookup = requests.at(-1);
-  assert.equal(lookup?.type, 'privateEndpoints');
   assert.equal(server.sends.length, 0);
-  await act(async () => socket.receive({ type: 'error', requestId: lookup.requestId, error: 'private_web_offline' }));
-  assert.equal(server.sends.length, 1);
-  assert.deepEqual(server.sends[0].game, { sender: '', target: peer.gameSession });
-  assert.equal(input.value, '');
-  assert.equal(send.disabled, true);
+  assert.equal(input.value, draft);
 
-  await webConnections(1);
   await act(async () => lock.click());
   assert.equal(lock.getAttribute('aria-pressed'), 'false');
   assert.equal(lock.dataset.state, 'off');
+  assert.equal(send.disabled, false);
+  await submit();
+  assert.equal(server.sends.length, 1);
+  assert.equal(requests.at(-1)?.type, 'privateGamePrepare');
+  assert.deepEqual(server.sends[0].game, { sender: '', target: peer.gameSession });
+  assert.equal(input.value, '');
+
+  await webConnections(1);
+  await act(async () => lock.click());
+  assert.equal(lock.getAttribute('aria-pressed'), 'false');
   await webConnections(1, false);
   assert.equal(lock.disabled, true);
   assert.equal(lock.dataset.state, 'on');
+});
+
+test('identity recovery waits for a newly authorized login after reauthentication', async (t) => {
+  const newAccount = { ...account, chatScope: 'b'.repeat(64) };
+  const authorizing = Promise.withResolvers<void>();
+  const recoveries: { socket: Socket; version: number }[] = [];
+  let version = 1;
+  server.hold = false;
+  server.environment.authorize = async () => {
+    if (server.sockets.length > 1) await authorizing.promise;
+    return { ok: true };
+  };
+  server.environment.privateSession = async (...args) => {
+    const socket = server.sockets.at(-1)!;
+    return {
+      ...await testPrivateChannel(...args),
+      async identity(action) {
+        if (action.type === 'recoverRoot') {
+          recoveries.push({ socket, version: action.version });
+          if (socket === server.sockets[0]) throw new Error('reauthentication_required');
+          version++;
+          return { type: 'updated' };
+        }
+        return {
+          type: 'devices',
+          record: { root: 'owner fingerprint ' + version, version },
+          device: { key: 'device key', fingerprint: 'device fingerprint' },
+          devices: [],
+          approved: true,
+          manage: true,
+        };
+      },
+    };
+  };
+  const challenge = '/api/auth/challenges/' + 'a'.repeat(24);
+  let allowCompletion: () => void = () => {};
+  let completing = false;
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/api/auth/challenges')
+      return Response.json({ challengeId: 'a'.repeat(24), displayCode: '123456',
+        expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    if (path === challenge) return Response.json({ status: 'confirmed' });
+    assert.equal(path, challenge + '/complete');
+    await new Promise<void>((resolve) => { completing = true; allowCompletion = resolve; });
+    return Response.json({ authenticated: true, account: newAccount });
+  });
+  function SignedInWorkspace() {
+    const [active, setActive] = useState<AuthAccount>(account);
+    return (
+      <AuthStateContext value={{
+        account: active,
+        authenticated: true,
+        verified: true,
+        isLoading: false,
+        refresh: async () => active,
+        acceptAuthentication: setActive,
+        logout: async () => {},
+      }}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={translations}>
+          <ChatWorkspace account={active} appearance={null} />
+        </NextIntlClientProvider>
+      </AuthStateContext>
+    );
+  }
+  const button = (label: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+  await act(async () => browser.root.render(<SignedInWorkspace />));
+  await until(() => !!document.querySelector('.chat-settings-trigger'));
+  await act(async () => document.querySelector<HTMLButtonElement>('.chat-settings-trigger')!.click());
+  await until(() => !!button(translations.chat.settingsSections.private));
+  await act(async () => button(translations.chat.settingsSections.private)!.click());
+  await until(() => !!button(translations.chat.privateIdentity.recover));
+  await act(async () => button(translations.chat.privateIdentity.recover)!.click());
+  await act(async () => button(translations.chat.privateIdentity.recoverConfirm)!.click());
+  const method = () => document.querySelector<HTMLButtonElement>('.auth-flow-method');
+  await until(() => !!method());
+  await act(async () => method()!.click());
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await until(() => completing);
+  await act(async () => {
+    server.sockets[0].receive({ type: 'closed', reason: 'session_revoked' });
+    server.sockets[0].close();
+    allowCompletion();
+  });
+  await until(() => server.sockets.length === 2);
+  assert.deepEqual(recoveries, [{ socket: server.sockets[0], version: 1 }]);
+  await act(async () => authorizing.resolve());
+  await until(() => recoveries.length === 2);
+  assert.deepEqual(recoveries[1], { socket: server.sockets[1], version: 1 });
 });
 
 test('new sends preserve older failed messages and their recoverable text', async () => {
@@ -710,6 +796,7 @@ test('channel-scoped gaps during a history read trigger one more catchup and lea
 
 
 test('an unconfirmed private send stays local across reconnect without a history lookup', async () => {
+  server.environment.privateSession = testPrivate;
   server.hold = false;
   await mount();
   await until(complete);
@@ -719,6 +806,8 @@ test('an unconfirmed private send stays local across reconnect without a history
     assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Alex' }, 'ack lost', undefined, { sessions: { sender: '', target: PEER } }));
   });
   const sent = server.sends.at(-1)!;
+  await act(async () => first.receive({ type: 'privateGameKey', requestId: sent.requestId, targetUuid: PEER, key: 'A'.repeat(43) }));
+  await until(() => state().pending[0]?.diagnostics?.steps.some(step => step.stage === 'submitted') === true);
   server.add(message({ id: 'committed-private', channel: 'private', sender: player(OWNER), targetUuid: PEER,
     source: { kind: 'web' }, requestId: sent.requestId }));
   server.hold = true;
@@ -730,43 +819,59 @@ test('an unconfirmed private send stays local across reconnect without a history
   assert.equal(state().messages.filter(record => record.id === 'committed-private').length, 0);
 });
 
-test('a stalled web-only send shows and copies its last observed stage after timeout', async (t) => {
+async function mountPrivateFeedback() {
   function Feedback() {
     current = useWebChat();
     return current.pending.map(message => <ChatDeliveryFeedback key={message.requestId} message={message} onRestore={() => {}} />);
   }
-  let expire: (() => void) | undefined;
-  const schedule = server.environment.schedule;
-  server.environment.schedule = (callback, delay) => {
-    if (delay !== 10_000) return schedule(callback, delay);
-    expire = callback;
-    return () => { expire = undefined; };
-  };
-  server.environment.privateSession = async (owner, wire, emit) => new PrivateSession(await PrivateIdentity.open(owner), wire, emit);
+  const requests: PrivateRequest[] = [];
+  server.environment.privateSession = (owner, wire, emit) => testPrivate(owner, (request, written, guard) => {
+    if (request.type !== 'privateIdentityRead' && request.type !== 'privateIdentityPublish')
+      requests.push(request);
+    wire(request, written, guard);
+  }, emit);
   server.hold = false;
   await mount(true, <NextIntlClientProvider locale="en" messages={translations}><Feedback /></NextIntlClientProvider>);
-  await until(complete);
-  const secret = 'private test message';
-  await act(async () => {
-    server.sockets[0].receive({ type: 'privateReady' });
-    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Peer' }, secret));
-  });
+  await until(() => complete() && requests.some(request => request.type === 'privateRegister'));
+  const registration = requests.find(request => request.type === 'privateRegister')!;
+  await act(async () => server.sockets[0].receive({ type: 'privateReady', endpoint: registration.endpoint }));
+  return requests;
+}
+
+test('an offline recipient rejection retains the unsent draft and keeps debug reports free of plaintext', async t => {
+  const requests = await mountPrivateFeedback();
+  const destination = { channel: 'private', targetUuid: PEER, name: 'Peer' } as const;
+  const secret = 'keep the message body out of the report';
+  await act(async () => { assert.ok(state().send(destination, secret)); });
+  const lookup = requests.at(-1)!;
+  assert.equal(lookup.type, 'privateEndpoints');
+  await act(async () => server.sockets[0].receive({
+    type: 'error', requestId: lookup.requestId, error: 'private_web_offline',
+  }));
+  assert.equal(state().pending.at(-1)!.status, 'failed');
+  assert.equal(state().pending.at(-1)!.text, secret);
+  assert.ok(document.body.textContent?.includes(translations.chat.delivery.unsent));
   const details = document.querySelector('details')!;
-  assert.equal(details.open, false);
-  details.open = true;
-  assert.ok(expire);
-  await act(async () => expire?.());
-  assert.equal(state().pending[0].status, 'unknown');
-  assert.equal(document.querySelector('details'), details);
-  assert.equal(details.open, true);
   const report = details.querySelector('pre')!.textContent!;
-  assert.ok(report.includes(state().pending[0].requestId));
-  assert.match(report, /Endpoint lookup handed to WebSocket/);
-  assert.match(report, /Send result timed out/);
+  assert.ok(report.includes(state().pending[0].requestId) && !report.includes(secret));
+  assert.match(report, /mikd rejected the endpoint lookup/);
   assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
-  assert.ok(!report.includes(secret) && !report.includes(PEER));
   let copied = '';
   t.mock.method(navigator.clipboard, 'writeText', async (value: string) => { copied = value; });
   await act(async () => details.querySelector('button')!.click());
   assert.equal(copied, report);
+  assert.ok(requests.every(request => request.type !== 'privateGamePrepare'));
+});
+
+test('disconnect before private submission is a definite failure with the last observed phase', async () => {
+  await mountPrivateFeedback();
+  await act(async () => {
+    assert.ok(state().send({ channel: 'private', targetUuid: PEER, name: 'Peer' }, 'private test message'));
+  });
+  await act(async () => server.sockets[0].close());
+  assert.equal(state().pending[0].status, 'failed');
+  assert.equal(state().pending[0].error, 'private_not_submitted');
+  const report = document.querySelector('details pre')!.textContent!;
+  assert.match(report, /Endpoint lookup handed to WebSocket/);
+  assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
 });

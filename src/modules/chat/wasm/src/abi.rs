@@ -1,19 +1,14 @@
-//! Fixed byte layouts used by chat-pqc.ts. Transfers take place within one synchronous call.
+//! Fixed byte layouts shared with chat-pqc.ts. Exports are synchronous.
 mod memory;
-use crate::{
-    endpoint::Endpoint,
-    protocol::{self, Owner},
-};
-use memory::{Frame, HASH, KEM, PUBLIC, SIGNATURE, Slot, with_endpoint, with_slot};
-use zeroize::Zeroize;
+use crate::{endpoint::Chain, protocol};
+use memory::{HASH, KEM, PUBLIC, SIGNATURE, with_storage};
+use ml_dsa::{Keypair, Signer, SigningKey};
+use ml_kem::{Decapsulate, KeyExport, ml_kem_1024::DecapsulationKey};
+use zeroize::{Zeroize, Zeroizing};
 
-const UUID: usize = size_of::<Owner>();
-const _: () = assert!(UUID + PUBLIC + KEM + SIGNATURE <= size_of::<Frame>());
-
-// KEM public key | entropy -> KEM ciphertext | shared secret.
 #[unsafe(no_mangle)]
 pub extern "C" fn encapsulate() -> bool {
-    with_slot(|_, frame| {
+    with_storage(|_, frame| {
         let (public, tail) = frame.split_at_mut(KEM);
         let secret = &mut tail[..32];
         let Some((ciphertext, mut shared)) = protocol::encapsulate(
@@ -29,124 +24,120 @@ pub extern "C" fn encapsulate() -> bool {
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn verify_finished() -> bool {
-    with_slot(|_, frame| {
+fn verify(length: usize) -> bool {
+    with_storage(|_, frame| {
         let (public, tail) = frame.split_at(PUBLIC);
         let (signature, message) = tail.split_at(SIGNATURE);
         protocol::verify(
             public.try_into().expect("signer length"),
             signature,
-            message,
+            &message[..length],
         )
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn endpoint_active() -> bool {
-    with_slot(|slot, _| matches!(slot, Slot::Active(_)))
+pub extern "C" fn verify_finished() -> bool {
+    verify(memory::FINISHED)
 }
 
-// Owner UUID | signing seed -> signing public key | fingerprint.
 #[unsafe(no_mangle)]
-pub extern "C" fn endpoint_open() -> bool {
-    with_slot(|slot, frame| {
-        if matches!(slot, Slot::Active(_)) {
-            return false;
-        }
-        let owner = frame[..UUID].try_into().expect("owner length");
-        let seed = &mut frame[UUID..UUID + 32];
-        let (endpoint, public) =
-            Endpoint::open(owner, (&*seed).try_into().expect("signing seed length"));
-        seed.zeroize();
-        frame[..PUBLIC].copy_from_slice(&public);
-        frame[PUBLIC..PUBLIC + HASH].copy_from_slice(&endpoint.fingerprint);
-        *slot = Slot::Active(endpoint);
-        true
+pub extern "C" fn verify_digest() -> bool {
+    verify(HASH)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn signer_open() -> u32 {
+    with_storage(|keys, frame| {
+        let signing = SigningKey::from_seed((&frame[..32]).try_into().expect("signing seed"));
+        frame[..32].zeroize();
+        frame[..PUBLIC].copy_from_slice(&signing.verifying_key().encode());
+        keys.signers.insert(signing)
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn endpoint_close() {
-    // Assignment drops both RustCrypto keys in place with zeroization enabled.
-    with_slot(|slot, _| *slot = Slot::Empty);
+pub extern "C" fn signer_close(id: u32) {
+    with_storage(|keys, _| keys.signers.clear(id));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn endpoint_sign() -> bool {
-    with_endpoint(|endpoint, frame| {
-        let signature = endpoint.sign(frame[..HASH].try_into().expect("digest length"));
-        frame[..SIGNATURE].copy_from_slice(&signature);
-        true
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn endpoint_verify() -> bool {
-    with_slot(|_, frame| {
-        let (public, tail) = frame.split_at(PUBLIC);
-        let (signature, tail) = tail.split_at(SIGNATURE);
-        protocol::verify(
-            public.try_into().expect("signer length"),
-            signature,
-            &tail[..HASH],
-        )
-    })
-}
-
-// KEM seed -> public key | signature | fingerprint. Return the generation, or zero on failure.
-#[unsafe(no_mangle)]
-pub extern "C" fn endpoint_issue(after: u32, until: u64) -> u32 {
-    with_endpoint(|endpoint, frame| {
-        let seed = &mut frame[..64];
-        let offer = endpoint.issue((&*seed).try_into().expect("KEM seed length"), after, until);
-        seed.zeroize();
-        let Some(offer) = offer else { return 0 };
-        let end = KEM + SIGNATURE;
-        frame[..KEM].copy_from_slice(&offer.public);
-        frame[KEM..end].copy_from_slice(&offer.signature);
-        frame[end..end + HASH].copy_from_slice(&offer.id);
-        offer.generation
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn endpoint_retire(generation: u32) {
-    with_endpoint(|endpoint, _| endpoint.retire(generation));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn endpoint_decap(generation: u32, now: u64) -> bool {
-    with_endpoint(|endpoint, frame| {
-        let ciphertext = (&frame[..KEM]).try_into().expect("ciphertext length");
-        let Some(mut secret) = endpoint.decapsulate(generation, now, ciphertext) else {
+pub extern "C" fn signer_sign(id: u32) -> bool {
+    with_storage(|keys, frame| {
+        let Some(signer) = keys.signers.get(id) else {
             return false;
         };
+        let signature: ml_dsa::Signature<ml_dsa::MlDsa87> = signer.sign(&frame[..HASH]);
+        frame[..SIGNATURE].copy_from_slice(&signature.encode());
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kem_generate() -> u32 {
+    with_storage(|keys, frame| {
+        let mut seed = Zeroizing::new(ml_kem::Seed::default());
+        seed.copy_from_slice(&frame[..64]);
+        frame[..64].zeroize();
+        let key = DecapsulationKey::from_seed(*seed);
+        frame[..KEM].copy_from_slice(&key.encapsulation_key().to_bytes());
+        keys.kems.insert(key)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kem_close(id: u32) {
+    with_storage(|keys, _| keys.kems.clear(id));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn kem_decapsulate(id: u32) -> bool {
+    with_storage(|keys, frame| {
+        let Some(key) = keys.kems.get(id) else {
+            return false;
+        };
+        let ciphertext = (&frame[..KEM]).try_into().expect("ciphertext");
+        let mut secret = key.decapsulate(ciphertext);
+        keys.kems.clear(id);
         frame[..32].copy_from_slice(&secret);
         secret.zeroize();
         true
     })
 }
 
-// Owner UUID | signing public key | KEM public key | signature -> signer and KEM fingerprints.
 #[unsafe(no_mangle)]
-pub extern "C" fn verify_prekey(generation: u32, until: u64) -> bool {
-    with_slot(|_, frame| {
-        let (owner, tail) = frame.split_at(UUID);
-        let (public, tail) = tail.split_at(PUBLIC);
-        let (kem, tail) = tail.split_at(KEM);
-        let Some((signer, id)) = protocol::verify_prekey(
-            owner.try_into().expect("owner length"),
-            public.try_into().expect("signer length"),
-            kem.try_into().expect("KEM key length"),
-            &tail[..SIGNATURE],
-            generation,
-            until,
-        ) else {
+pub extern "C" fn chain_open() -> u32 {
+    with_storage(|keys, frame| {
+        let chain = Chain::new((&frame[..HASH]).try_into().expect("chain key"));
+        frame[..HASH].zeroize();
+        keys.chains.insert(chain)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chain_clone(id: u32) -> u32 {
+    with_storage(|keys, _| {
+        let Some(chain) = keys.chains.get(id).cloned() else {
+            return 0;
+        };
+        keys.chains.insert(chain)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chain_close(id: u32) {
+    with_storage(|keys, _| keys.chains.clear(id));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chain_step(id: u32, size: usize) -> bool {
+    with_storage(|keys, frame| {
+        let (output, context) = frame.split_at_mut(32 + HASH);
+        let (wrap, receipt) = output.split_at_mut(32);
+        let (Some(chain), Some(context)) = (keys.chains.get(id), context.get(..size)) else {
             return false;
         };
-        frame[..HASH].copy_from_slice(&signer);
-        frame[HASH..2 * HASH].copy_from_slice(&id);
+        chain.step(context, wrap, receipt);
         true
     })
 }

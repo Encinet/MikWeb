@@ -138,6 +138,9 @@ export const ChatMessageList = memo(function ChatMessageList({
     () => chatTimelineGroups(timeline, pending, owner, name, start, boundary),
     [timeline, pending, owner, name, start, boundary],
   );
+  const privateFeedback = useMemo(() =>
+    new Map(pending.filter(item => item.encrypted && item.messageId).map(item => [item.messageId, item])),
+  [pending]);
   const hasEarlier = start > 0 || Boolean(messages.length && hasMoreLocal && onLoadEarlier && !localFailed);
   const earlierMarker = useRef<HTMLDivElement>(null);
   const previousTimeline = useRef<ChatMessage[] | null>(null);
@@ -428,6 +431,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                   <ChatUserMessageRow
                     key={chatTimelineKey(message, owner)}
                     message={message}
+                    feedback={privateFeedback.get(message.id)}
                     startsGroup={messageIndex === 0}
                     time={format.time.format(message.createdAt)}
                     title={format.full.format(message.createdAt)}

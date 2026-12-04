@@ -5,6 +5,7 @@ import { isStaffRole } from '@/modules/auth/model/auth-access';
 import { useAuth } from '@/modules/auth/model/use-auth';
 import type { ChatHistoryQuery, ChatHistoryPage } from '@/modules/chat/lib/connection/chat-session';
 import { createPageChat } from '@/modules/chat/lib/connection/shared-chat-client';
+import type { IdentityAction } from '@/modules/chat/lib/connection/private/identity';
 import type { PageChatSession } from '@/modules/chat/lib/connection/chat-port';
 import type { HistoryCleanup, HistoryLease } from '@/modules/chat/lib/history/chat-history';
 import {
@@ -122,6 +123,7 @@ export function useWebChat() {
   const accountStaff = isStaffRole(account?.role);
   const [connection, setConnection] = useState<ChatConnection>({ status: 'idle' });
   const [hasConnected, setHasConnected] = useState(false);
+  const [identityScope, setIdentityScope] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [presence, setPresence] = useState<ChatPresence | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -155,6 +157,7 @@ export function useWebChat() {
   const historyScope = useMemo(() => ({ owner, verified }), [owner, verified]);
   const historyAccess = useRef<'loading' | 'ready'>('loading');
   const session = useRef<PageChatSession | null>(null);
+  const sessionScope = useRef<string | undefined>(undefined);
   const lease = useRef<HistoryLease | null>(null);
   const reading = useRef<ChatReadPositions>(new Map());
   const historyOwner = useRef<string | null>(null);
@@ -189,10 +192,13 @@ export function useWebChat() {
     setPresence(null);
     const at = Date.now();
     setPending((current) =>
-      current.map((message) =>
-        message.status === 'sending' ? recordPrivateSendStep({ ...message, status: 'unknown' },
-          { stage: 'disconnected', at, code: code ?? error }) : message,
-      ),
+      current.map(message => {
+        if (message.status !== 'sending') return message;
+        const unsent = message.destination.channel === 'private' &&
+          !message.diagnostics?.steps.some(step => step.stage === 'submitted');
+        return recordPrivateSendStep({ ...message, status: unsent ? 'failed' : 'unknown',
+          error: unsent ? 'private_not_submitted' : undefined }, { stage: 'disconnected', at, code: code ?? error });
+      }),
     );
   }, [invalidateHistoryReads]);
 
@@ -200,6 +206,12 @@ export function useWebChat() {
   const retry = useCallback(() => {
     if (historyAccess.current === 'ready') session.current?.retry();
   }, []);
+  const privateIdentity = useCallback((action: IdentityAction, signal?: AbortSignal) => {
+    const active = session.current;
+    if (!active || !chatScope || sessionScope.current !== chatScope)
+      return Promise.reject(new Error('private_identity_unavailable'));
+    return active.privateIdentity(action, signal);
+  }, [chatScope]);
   const historyError = useCallback((_error: unknown, current: () => boolean) => {
     if (current()) setStorageFailed(true);
   }, []);
@@ -314,7 +326,7 @@ export function useWebChat() {
             setMessages((existing) => mergeMessages(existing, records, lease.current));
             if (owner) {
               setLatestMessages((existing) => mergeLatest(existing, records, owner, lease.current));
-              setPending((existing) => unconfirmedChatDeliveries(existing, records, owner));
+              setPending((existing) => unconfirmedChatDeliveries(existing, records, owner, true));
             }
             return records;
           },
@@ -527,6 +539,7 @@ export function useWebChat() {
     updateReading(() => new Map());
     setHistoryEpoch('');
     setHasConnected(false);
+    setIdentityScope(undefined);
     setPending([]);
     setError(null);
     historyAccess.current = 'loading';
@@ -536,7 +549,10 @@ export function useWebChat() {
     if (!owner || !verified || !chatScope) return;
     historyOwner.current = owner;
     const activeSession = createPageChat(owner, chatScope, {
-      onConnection: setConnection,
+      onConnection: (state) => {
+        setConnection(state);
+        if (state.status !== 'online') setIdentityScope(undefined);
+      },
       onDisconnect: releaseConnection,
       onRefreshAccount: refreshAccount,
       onPrivateSendStep: (requestId, step) => setPending(existing =>
@@ -554,6 +570,7 @@ export function useWebChat() {
       onEvent: (event, current) => {
         switch (event.type) {
           case 'authorized':
+            setIdentityScope(chatScope);
             applyPermissions(event.staff, current);
             setHasConnected(true);
             setError(null);
@@ -616,7 +633,7 @@ export function useWebChat() {
                 current() ? activeSession.accessFor(record) : null,
               );
             if (record.kind === 'user' && record.sender.playerUuid === owner)
-              setPending((existing) => unconfirmedChatDeliveries(existing, [record], owner));
+              setPending((existing) => unconfirmedChatDeliveries(existing, [record], owner, true));
             const history = lease.current;
             if (history?.persist) {
               const write = activeSession.persistLive?.(history, record) ?? saveHistory(history, record);
@@ -627,11 +644,13 @@ export function useWebChat() {
             }
             break;
           }
+          case 'privateReceipt':
           case 'accepted': {
+            const decrypted = event.type === 'privateReceipt';
             const at = Date.now();
             setPending((existing) =>
-              acceptChatDelivery(existing, event.requestId, event.messageId).map(item =>
-                item.requestId === event.requestId ? recordPrivateSendStep(item, { stage: 'accepted', at }) : item),
+              acceptChatDelivery(existing, event.requestId, event.messageId, decrypted ? 'decrypted' : 'accepted').map(item =>
+                item.requestId === event.requestId ? recordPrivateSendStep(item, { stage: decrypted ? 'decrypted' : 'accepted', at }) : item),
             );
             break;
           }
@@ -639,7 +658,7 @@ export function useWebChat() {
             const at = Date.now();
             setPending((existing) =>
               existing.map((item) =>
-                item.requestId === event.requestId
+                item.requestId === event.requestId && item.status !== 'decrypted' && item.status !== 'accepted'
                   ? recordPrivateSendStep({ ...item, status: 'failed', error: event.error },
                     { stage: 'error', code: event.error, at })
                   : item,
@@ -668,6 +687,7 @@ export function useWebChat() {
       },
     });
     session.current = activeSession;
+    sessionScope.current = chatScope;
     setConnection({ status: 'connecting' });
     let current = true;
     const load = async (initialize: boolean) => {
@@ -727,7 +747,7 @@ export function useWebChat() {
           if (!serverPages.current[channel]?.loading)
             syncPositions.current[channel] = snapshot.syncPositions[channel];
         }
-        setPending((existing) => unconfirmedChatDeliveries(existing, snapshot.messages, owner));
+        setPending((existing) => unconfirmedChatDeliveries(existing, snapshot.messages, owner, true));
         updateReading((positions) => {
           let merged = positions;
           for (const [key, cursor] of snapshot.readPositions) {
@@ -775,7 +795,10 @@ export function useWebChat() {
       historyOwner.current = null;
       lease.current = null;
       activeSession.stop();
-      if (session.current === activeSession) session.current = null;
+      if (session.current === activeSession) {
+        session.current = null;
+        sessionScope.current = undefined;
+      }
     };
   }, [
     historyScope,
@@ -806,20 +829,23 @@ export function useWebChat() {
     (destination: ChatDestination, text: string, retryId?: string, game?: ChatGameDelivery): boolean => {
       if (historyAccess.current !== 'ready') return false;
       const createdAt = Date.now();
-      const result = session.current?.send(destination, text, retryId, game);
+      const encrypted = destination.channel === 'private' && !game;
+      const result = session.current?.send(destination, text, encrypted ? undefined : retryId, game);
       if (!result?.ok) {
         if (result?.error) setError(result.error);
         return false;
       }
       setError(null);
       setPending((existing) => [
-        ...existing.filter((message) => message.requestId !== result.requestId),
+        ...existing.filter(message => message.requestId !== result.requestId && message.status !== 'accepted' && message.status !== 'decrypted'),
+        ...existing.filter(message => message.requestId !== result.requestId && (message.status === 'accepted' || message.status === 'decrypted')).slice(-64),
         {
           requestId: result.requestId,
           destination,
           text: result.text,
           createdAt,
           status: 'sending',
+          encrypted,
           ...(destination.channel === 'private' && {
             diagnostics: { via: result.via ?? 'page', steps: [{ stage: 'started', at: createdAt }] },
           }),
@@ -985,6 +1011,8 @@ export function useWebChat() {
   return {
     connection,
     hasConnected,
+    privateIdentity,
+    identityReady: !!chatScope && identityScope === chatScope && connection.status === 'online',
     error,
     presence,
     messages,

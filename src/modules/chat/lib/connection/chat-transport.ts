@@ -24,10 +24,13 @@ const HISTORY = 2;
 const HISTORY_DONE = 4;
 const HISTORY_ABORT = 5;
 const MAX_RECORDS = 16_384;
-const MAX_PENDING_BYTES = 32 * 1024;
+const MAX_PRIVATE_REQUEST_BYTES = 32 * 1024 - 32;
+const MAX_IDENTITY_REQUEST_BYTES = 40 * 1024;
+const MAX_PENDING_BYTES = MAX_IDENTITY_REQUEST_BYTES + 32;
 
 export type ChatLiveRequest =
-  | import('./chat-private').PrivateRequest
+  | import('./private/format').PrivateRequest
+  | import('./private/identity').IdentityRequest
   | {
       type: 'send';
       requestId: string;
@@ -276,10 +279,11 @@ export class ChatTransport {
   private encode(request: ChatLiveRequest | ChatHistoryRequest) {
     const bytes = encoder.encode(JSON.stringify(request));
     const largePrivateRequest =
-      request.type === 'privateRegister' ||
-      request.type === 'privatePrekey' ||
+      request.type === 'privateSignal' ||
       request.type === 'privateSend';
-    const limit = largePrivateRequest ? MAX_PENDING_BYTES - 32 : MAX_CHAT_REQUEST_BYTES;
+    const limit = request.type === 'privateIdentityPublish'
+      ? MAX_IDENTITY_REQUEST_BYTES
+      : largePrivateRequest ? MAX_PRIVATE_REQUEST_BYTES : MAX_CHAT_REQUEST_BYTES;
     if (!this.authorized || this.readyState !== 'open' || bytes.length > limit) {
       bytes.fill(0);
       throw new Error('chat_not_writable');
@@ -294,6 +298,7 @@ export class ChatTransport {
     job?: HistoryExchange,
     compress = false,
     written?: () => void,
+    stillCurrent?: () => boolean,
   ): void {
     const total = bytes.length + (id === undefined ? 1 : 5) + CHAT_TAG_BYTES;
     const socket = this.socket;
@@ -305,7 +310,7 @@ export class ChatTransport {
     const signal = this.lifetime.signal;
     const outgoing = this.outgoing;
     this.writing = this.writing.then(async () => {
-      if (signal.aborted || job?.signal.aborted) return;
+      if (signal.aborted || job?.signal.aborted || stillCurrent?.() === false) return;
       if (this.sent >= MAX_RECORDS) throw new Error('chat_key_exhausted');
       const compressed = compress ? await compressChatRequest(bytes, signal) : null;
       const payload = compressed ?? bytes;
@@ -318,9 +323,14 @@ export class ChatTransport {
         if (job) job.sent = true;
         const encrypted = await outgoing.seal(clear);
         signal.throwIfAborted();
+        // Sealing consumed the record number. A cancelled write at this point ends this transport.
+        if (stillCurrent?.() === false) {
+          this.close();
+          return;
+        }
         this.sent++;
         socket.send(encrypted);
-        if (written) queueMicrotask(written);
+        written?.();
       } finally {
         clear.fill(0);
         compressed?.fill(0);
@@ -331,8 +341,8 @@ export class ChatTransport {
     });
   }
 
-  send(request: ChatLiveRequest, written?: () => void): void {
-    this.write(0, this.encode(request), undefined, undefined, this.deflate && request.type === 'send', written);
+  send(request: ChatLiveRequest, written?: () => void, stillCurrent?: () => boolean): void {
+    this.write(0, this.encode(request), undefined, undefined, this.deflate && request.type === 'send', written, stillCurrent);
   }
 
   async history(

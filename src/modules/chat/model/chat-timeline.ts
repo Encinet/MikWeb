@@ -13,7 +13,7 @@ export interface ChatPendingEntry extends PendingChatMessage {
 export type ChatTimelineEntry = ChatMessage | ChatPendingEntry;
 
 export function isEncryptedChatMessage(message: ChatTimelineEntry): boolean {
-  return message.kind === 'user' && message.encrypted === true;
+  return message.kind !== 'server' && message.encrypted === true;
 }
 
 export function chatDayKey(timestamp: number) {

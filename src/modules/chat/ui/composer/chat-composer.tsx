@@ -69,9 +69,8 @@ export function ChatComposer({
   const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
   const Icon = connected ? Send : limited ? Clock3 : RotateCw;
   const gameReadable = privacy?.gameReadable ?? false;
-  const privacyState = connected && privacy?.webAvailable
-    ? (gameReadable ? 'off' : 'on')
-    : 'unavailable';
+  const privacyState = connected && gameReadable ? 'off'
+    : connected && privacy?.webAvailable ? 'on' : 'unavailable';
   const PrivacyIcon = privacyState === 'off' ? LockKeyholeOpen : LockKeyhole;
   const description = connected ? hint : (connectionMessage ?? status);
   const describedBy = description ? hintId : undefined;

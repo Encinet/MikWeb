@@ -2,9 +2,9 @@ import type { ChatDestination } from '@/modules/chat/model/chat-destination';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
 
 export interface PrivateSendStep {
-  stage: 'started' | 'directorySent' | 'gameKeySent' | 'directoryReceived' | 'verifyPrekeys' |
+  stage: 'started' | 'directorySent' | 'gameKeySent' | 'directoryReceived' | 'directoryRejected' | 'waitingLocal' | 'waitingPeer' | 'prepareTimeout' |
     'encryptBody' | 'wrapKeys' | 'signEnvelope' | 'encryptingGame' |
-    'encrypted' | 'submitted' | 'localError' | 'error' | 'accepted' | 'timeout' | 'trackingLimit' | 'disconnected';
+    'encrypted' | 'submitted' | 'localError' | 'error' | 'accepted' | 'decrypted' | 'timeout' | 'trackingLimit' | 'disconnected';
   endpoints?: number;
   code?: string | number;
 }
@@ -16,7 +16,8 @@ export interface PendingChatMessage {
   destination: ChatDestination;
   text: string;
   createdAt: number;
-  status: 'sending' | 'accepted' | 'unknown' | 'failed';
+  status: 'sending' | 'accepted' | 'decrypted' | 'unknown' | 'failed';
+  encrypted?: boolean;
   messageId?: string;
   error?: string;
   diagnostics?: { via: 'page' | 'worker'; steps: TimedPrivateSendStep[] };
@@ -37,14 +38,15 @@ export function acceptChatDelivery(
   pending: PendingChatMessage[],
   requestId: string,
   messageId: string,
+  status: 'accepted' | 'decrypted' = 'accepted',
 ): PendingChatMessage[] {
   const index = pending.findIndex((message) => message.requestId === requestId);
   if (index < 0) return pending;
   const message = pending[index];
-  if (message.status === 'accepted' && message.messageId === messageId && !message.error)
+  if (message.status === 'decrypted' || (message.status === status && message.messageId === messageId && !message.error))
     return pending;
   const next = [...pending];
-  next[index] = { ...message, status: 'accepted', messageId, error: undefined };
+  next[index] = { ...message, status, messageId, error: undefined };
   return next;
 }
 
@@ -52,6 +54,7 @@ export function unconfirmedChatDeliveries(
   pending: PendingChatMessage[],
   messages: ChatMessage[],
   owner: string,
+  keepPrivateFeedback = false,
 ): PendingChatMessage[] {
   if (!pending.length) return pending;
   const ids = new Set<string>();
@@ -63,7 +66,8 @@ export function unconfirmedChatDeliveries(
   }
   const next = pending.filter(
     (message) =>
-      !requests.has(message.requestId) && (!message.messageId || !ids.has(message.messageId)),
+      (keepPrivateFeedback && message.encrypted) ||
+      (!requests.has(message.requestId) && (!message.messageId || !ids.has(message.messageId))),
   );
   return next.length === pending.length ? pending : next;
 }

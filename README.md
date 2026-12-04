@@ -22,11 +22,11 @@ bun dev
 | 网页聊天 | 浏览器通过 Cloudflare Tunnel 连接 `wss://chat.mcmik.top/ws`，用 `NEXT_PUBLIC_WEB_CHAT_PUBLIC_KEY` 固定 mikd 的 ML-DSA-87 签名公钥 |
 | 加入社区 | `MATRIX_JOIN_URL` 与 QQ 群入口；QQ 入群码还需配置 Cap 和两组独立的 TOTP 密钥。加入后绑定游戏账号即可入服 |
 
-网站通过 `GET /api/auth/me` 查询登录状态。CDN 为无会话 Cookie 的请求返回静态访客结果，其余请求转给 MikData。聊天建连时，CDN 将领票和握手授权的 `POST /api/chat/connect` 转给 MikData。授权后，消息、公共与管理历史和回执共用浏览器到 mikd 的 WebSocket，mikd 直接向 MikData 续验登录。支持 SharedWorker 的浏览器在同一登录的多个标签页之间共享连接。部署时配套更新三个项目，见 [mikd 部署说明](https://github.com/Encinet/mik/blob/main/deploy/mikd/README.md) 和 [MikData 配置](https://github.com/Encinet/mikdata)。
+网站通过 `GET /api/auth/me` 查询登录状态。CDN 为无会话 Cookie 的请求返回静态访客结果，其余请求转给 MikData。领票和握手授权使用 MikData 的 `POST /api/chat/connect`，mikd 直接向 MikData 续验登录。授权后，设备清单、消息、公共与管理历史和回执共用浏览器到 mikd 的 WebSocket。支持 SharedWorker 的浏览器在同一登录的多个标签页之间共享连接。升级网页私聊时同步发布 mikd 和 MikWeb，沿用原有登录授权配置。[mikd 部署说明](https://github.com/Encinet/mik/blob/main/deploy/mikd/README.md)
 
-加密私聊要求双方的网页聊天在线。双方都只使用网页时，私聊强制端到端加密。任一方在游戏时可以逐条选择在当前游戏会话显示正文。对方未在网页端上线但游戏在线时，网页允许普通私聊。mikd 确认没有在线网页端点后再校验游戏会话并投递。网页只提交密文，Paper 确认仍是选中的游戏登录后才解密。加密私聊为每条消息使用新的内容密钥，为双方就绪的网页端点使用经签名的一次性接收密钥。端到端加密消息在游戏内只显示提醒，服务器不保存或同步任何私聊。加密正文与私聊草稿在本机的明文留存默认关闭。
+加密私聊要求双方的网页聊天在线。账号根密钥签署设备清单，mikd 保存清单并执行设备撤销，浏览器验签并记录联系人指纹。两个网页端点用一次性 ML-KEM-1024 双向建钥，并以独立的逐消息密钥保护正文。游戏可读投递需要逐条授权并绑定当前游戏会话，端到端加密投递在游戏内只显示提醒。私聊不进入服务端历史。[私聊协议](https://github.com/Encinet/mik/blob/main/docs/web-chat-private-v2.md)
 
-聊天浏览器在领票前加载同源 WASM。RustCrypto 在模块内保管每个端点的 ML-DSA-87 签名私钥与一次性 ML-KEM-1024 接收私钥，处理预密钥签发、验签、轮换和消费。浏览器直接向 WASM 填入随机数。HPKE 密钥派生和 AES-256-GCM 正文加解密使用 Web Crypto。网站构建打包随源码分发的 WASM，修改 Rust 源码或依赖后用下表中的命令重建二进制。[WASM 源码及锁定依赖](./src/modules/chat/wasm/)
+聊天浏览器在领票前加载同源 WASM。RustCrypto 提供 ML-DSA-87 签名验签、ML-KEM-1024 和链状态，浏览器向 WASM 提供随机数。网站构建打包随源码分发的 WASM，修改 Rust 源码或依赖后用下表中的命令重建二进制。[WASM 源码及锁定依赖](./src/modules/chat/wasm/)
 
 ## 常用命令
 

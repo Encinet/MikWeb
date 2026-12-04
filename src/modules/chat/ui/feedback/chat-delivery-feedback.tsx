@@ -52,8 +52,16 @@ export function ChatDeliveryFeedback({
 }) {
   const t = useTranslations('chat');
   const problem = message.status === 'failed' || message.status === 'unknown';
-  const errorKey = message.error ? `errors.${message.error}` : null;
-  const label = t(message.status === 'accepted' && message.destination.channel === 'private' ? 'delivery.forwarded' : `delivery.${message.status}`);
+  const errorKey = message.error && `errors.${message.error}`;
+  const stages = message.diagnostics?.steps;
+  const submitted = stages?.some(step => step.stage === 'submitted');
+  const waiting = stages?.at(-1)?.stage;
+  const confirmed = message.status === 'accepted' || message.status === 'decrypted';
+  const label = t(message.status === 'accepted' && message.destination.channel === 'private' ? 'delivery.forwarded'
+    : message.status === 'failed' && stages ? (submitted ? 'delivery.notForwarded' : 'delivery.unsent')
+    : message.status === 'sending' && stages ? (submitted ? 'delivery.submitting'
+      : waiting === 'waitingLocal' ? 'delivery.waitingLocal' : 'delivery.waitingPeer')
+    : `delivery.${message.status}`);
   const detail = errorKey
     ? t(hasTranslationKey(t, errorKey) ? errorKey : 'errors.default')
     : message.status === 'unknown'
@@ -84,7 +92,7 @@ export function ChatDeliveryFeedback({
       ) : (
         <>
           <span className="chat-delivery-indicator" title={label} aria-hidden="true">
-            {message.status === 'accepted' ? <Check size={12} /> : <ProgressRing size="sm" />}
+            {confirmed ? <Check size={12} /> : <ProgressRing size="sm" />}
           </span>
           <span className="sr-only" role="status">{label}</span>
         </>

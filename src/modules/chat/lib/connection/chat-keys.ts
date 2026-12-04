@@ -4,7 +4,7 @@ import {
 } from '@hpke/core';
 
 import { CHAT_PROTOCOL_VERSION, CHAT_TRANSPORT_URL } from '@/shared/config/service-config';
-import { type ChatPqc, ChatPrekey, KEM_PUBLIC_BYTES, SIGNATURE_BYTES } from '../../wasm/chat-pqc';
+import { type ChatPqc, KEM_PUBLIC_BYTES, SIGNATURE_BYTES } from '../../wasm/chat-pqc';
 import { CHAT_TAG_BYTES } from './chat-opening';
 
 const text = new TextEncoder();
@@ -28,14 +28,7 @@ async function withChatKem<T>(pqc: ChatPqc, run: (suite: CipherSuite) => Promise
       secret = result.sharedSecret;
       return result;
     },
-    async decap({ recipientKey, enc }) {
-      if (!(recipientKey instanceof ChatPrekey)) throw new Error('invalid_chat_key');
-      const ciphertext = ArrayBuffer.isView(enc)
-        ? new Uint8Array(enc.buffer, enc.byteOffset, enc.byteLength)
-        : new Uint8Array(enc);
-      secret = recipientKey.decapsulate(ciphertext);
-      return secret;
-    },
+    decap: unsupported,
     generateKeyPair: unsupported,
     deriveKeyPair: unsupported,
     importKey: unsupported,
@@ -52,15 +45,9 @@ async function withChatKem<T>(pqc: ChatPqc, run: (suite: CipherSuite) => Promise
   }
 }
 
-export function createChatSender(pqc: ChatPqc, publicKey: Uint8Array<ArrayBuffer>, info: Uint8Array<ArrayBuffer>) {
+function createChatSender(pqc: ChatPqc, publicKey: Uint8Array<ArrayBuffer>, info: Uint8Array<ArrayBuffer>) {
   const recipientPublicKey = new XCryptoKey('ML-KEM-1024', publicKey, 'public');
   return withChatKem(pqc, suite => suite.createSenderContext({recipientPublicKey, info}));
-}
-
-export function createChatRecipient(
-  pqc: ChatPqc, recipientKey: ChatPrekey, enc: Uint8Array<ArrayBuffer>, info: Uint8Array<ArrayBuffer>,
-) {
-  return withChatKem(pqc, (suite) => suite.createRecipientContext({ recipientKey, enc, info }));
 }
 
 export function join(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {

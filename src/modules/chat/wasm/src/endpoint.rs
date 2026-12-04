@@ -1,168 +1,96 @@
-//! Keys owned by one authorized web connection, independently of the browser ABI.
-use crate::protocol::{
-    KemPublic, Owner, Sha384Digest, SignatureBytes, SigningPublic, fingerprint, prekey_digest,
-};
-use ml_dsa::{Keypair, MlDsa87, Seed, Signer, SigningKey};
-use ml_kem::{
-    B32, Decapsulate, KeyExport,
-    ml_kem_1024::{Ciphertext, DecapsulationKey},
-};
+use core::mem::{MaybeUninit, size_of};
+use hkdf::Hkdf;
+use ml_dsa::{MlDsa87, SigningKey};
+use ml_kem::ml_kem_1024::DecapsulationKey;
+use sha2::Sha384;
+use zeroize::{Zeroize, Zeroizing};
 
-pub(crate) struct PrekeyOffer {
-    pub generation: u32,
-    pub public: KemPublic,
-    pub signature: SignatureBytes,
-    pub id: Sha384Digest,
+pub(crate) struct Keys {
+    pub(crate) signers: Slots<SigningKey<MlDsa87>, 16>,
+    pub(crate) kems: Slots<DecapsulationKey, 128>,
+    pub(crate) chains: Slots<Chain, 384>,
 }
 
-struct OneTimePrekey {
-    key: DecapsulationKey,
-    until: u64,
-}
-
-pub(crate) struct Endpoint {
-    owner: Owner,
-    pub fingerprint: Sha384Digest,
-    signer: SigningKey<MlDsa87>,
-    prekey: Option<OneTimePrekey>,
-    // Retain the last generation even after dropping its key.
-    generation: u32,
-}
-
-impl Endpoint {
-    pub fn open(owner: Owner, seed: &Seed) -> (Self, SigningPublic) {
-        let signer = SigningKey::<MlDsa87>::from_seed(seed);
-        let public = signer.verifying_key().encode();
-        (
-            Self {
-                owner,
-                fingerprint: fingerprint(&public),
-                signer,
-                prekey: None,
-                generation: 0,
-            },
-            public,
-        )
-    }
-
-    pub fn sign(&self, digest: &Sha384Digest) -> SignatureBytes {
-        self.signer.sign(digest).encode()
-    }
-
-    pub fn issue(&mut self, seed: ml_kem::Seed, after: u32, until: u64) -> Option<PrekeyOffer> {
-        if until == 0 {
-            return None;
+impl Keys {
+    pub const fn new() -> Self {
+        Self {
+            signers: Slots::new(),
+            kems: Slots::new(),
+            chains: Slots::new(),
         }
-        let generation = self.generation.max(after).checked_add(1)?;
-        let key = DecapsulationKey::from_seed(seed);
-        let public = key.encapsulation_key().to_bytes();
-        let id = fingerprint(&public);
-        let signature = self.sign(&prekey_digest(
-            &self.owner,
-            &self.fingerprint,
-            &id,
-            until,
-            generation,
-        ));
-        self.prekey = Some(OneTimePrekey { key, until });
-        self.generation = generation;
-        Some(PrekeyOffer {
-            generation,
-            public,
-            signature,
-            id,
-        })
     }
+}
 
-    pub fn retire(&mut self, generation: u32) {
-        if generation == self.generation {
-            self.prekey = None;
+pub(crate) struct Slots<T, const N: usize> {
+    occupied: [bool; N],
+    slot: [MaybeUninit<T>; N],
+}
+
+impl<T, const N: usize> Slots<T, N> {
+    pub const fn new() -> Self {
+        Self {
+            occupied: [false; N],
+            slot: [const { MaybeUninit::uninit() }; N],
         }
     }
 
-    pub fn decapsulate(
-        &mut self,
-        generation: u32,
-        now: u64,
-        ciphertext: &Ciphertext,
-    ) -> Option<B32> {
-        if generation != self.generation {
-            return None;
+    pub fn insert(&mut self, value: T) -> u32 {
+        let Some(index) = self.occupied.iter().position(|used| !used) else {
+            return 0;
+        };
+        self.slot[index].write(value);
+        self.occupied[index] = true;
+        (index as u32) + 1
+    }
+
+    pub fn get(&mut self, id: u32) -> Option<&mut T> {
+        let index = id.checked_sub(1)? as usize;
+        if *self.occupied.get(index)? {
+            // SAFETY: only initialized slots are marked occupied.
+            Some(unsafe { self.slot[index].assume_init_mut() })
+        } else {
+            None
         }
-        let prekey = self.prekey.as_ref()?;
-        let secret = (now < prekey.until).then(|| prekey.key.decapsulate(ciphertext));
-        // Drop in place on use or expiry before returning control to HPKE.
-        self.prekey = None;
-        secret
+    }
+
+    pub fn clear(&mut self, id: u32) {
+        let Some(index) = id.checked_sub(1).map(|id| id as usize) else {
+            return;
+        };
+        let Some(occupied @ true) = self.occupied.get_mut(index) else {
+            return;
+        };
+        *occupied = false;
+        let slot = &mut self.slot[index];
+        // SAFETY: this slot held a live key. After dropping it we wipe the released
+        // storage without reading it and leave the slot marked uninitialized.
+        unsafe {
+            slot.assume_init_drop();
+            for offset in 0..size_of::<T>() {
+                slot.as_mut_ptr().cast::<u8>().add(offset).write_volatile(0);
+            }
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::protocol::{encapsulate, verify_prekey};
+#[derive(Clone)]
+pub(crate) struct Chain(Zeroizing<[u8; 48]>);
 
-    #[test]
-    fn only_the_current_signed_generation_can_consume_a_key() {
-        let owner = *b"11111111-1111-4111-8111-111111111111";
-        let (mut endpoint, public) = Endpoint::open(owner, &[1; 32].into());
-        let until = 172_000;
-        let first = endpoint.issue([2; 64].into(), 0, until).unwrap();
-        let current = endpoint
-            .issue([3; 64].into(), first.generation, until)
-            .unwrap();
-        assert_eq!(
-            verify_prekey(
-                &owner,
-                &public,
-                &current.public,
-                &current.signature,
-                current.generation,
-                until
-            ),
-            Some((endpoint.fingerprint, current.id))
-        );
-        assert!(
-            verify_prekey(
-                &owner,
-                &public,
-                &current.public,
-                &current.signature,
-                first.generation,
-                until
-            )
-            .is_none()
-        );
-        let (ciphertext, shared) = encapsulate(&current.public, &[4; 32].into()).unwrap();
-        endpoint.retire(first.generation);
-        assert!(
-            endpoint
-                .decapsulate(first.generation, until - 1, &ciphertext)
-                .is_none()
-        );
-        assert_eq!(
-            endpoint
-                .decapsulate(current.generation, until - 1, &ciphertext)
-                .unwrap(),
-            shared
-        );
-        assert!(
-            endpoint
-                .decapsulate(current.generation, until - 1, &ciphertext)
-                .is_none()
-        );
-        let next = endpoint
-            .issue([5; 64].into(), current.generation, until)
-            .unwrap();
-        assert!(
-            endpoint
-                .decapsulate(next.generation, until, &ciphertext)
-                .is_none()
-        );
-        assert!(
-            endpoint
-                .decapsulate(next.generation, until - 1, &ciphertext)
-                .is_none()
-        );
+impl Chain {
+    pub fn new(key: &[u8; 48]) -> Self {
+        Self(Zeroizing::new(*key))
+    }
+
+    pub fn step(&mut self, context: &[u8], wrap: &mut [u8], receipt: &mut [u8]) {
+        let hkdf = Hkdf::<Sha384>::from_prk(self.0.as_ref()).expect("48-byte PRK");
+        let mut next = Zeroizing::new([0; 48]);
+        hkdf.expand_multi_info(&[&[1], context], wrap)
+            .expect("32-byte key");
+        hkdf.expand_multi_info(&[&[2], context], receipt)
+            .expect("48-byte key");
+        hkdf.expand_multi_info(&[&[3], context], next.as_mut())
+            .expect("48-byte key");
+        self.0.zeroize();
+        self.0.copy_from_slice(next.as_ref());
     }
 }

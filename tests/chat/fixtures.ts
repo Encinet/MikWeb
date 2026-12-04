@@ -29,8 +29,9 @@ export function player(uuid: string, name = 'Alex') {
 // Session tests inject only the key exchange boundary. The real WASM exchange is exercised separately.
 export const testPrivateChannel: ChatSessionEnvironment['privateSession'] = async (_owner, wire) => ({
   connected() {}, forget() {}, receive() { return false; }, close() {},
+  async identity() { throw new Error('private_identity_unavailable'); },
   send(id, target, _name, _text, game) {
-    wire(game && !game.onlyWhenWebOffline
+    wire(game
       ? { type: 'privateGamePrepare', requestId: id, targetUuid: target, sessions: game.sessions }
       : { type: 'privateEndpoints', requestId: id, targetUuid: target });
   },

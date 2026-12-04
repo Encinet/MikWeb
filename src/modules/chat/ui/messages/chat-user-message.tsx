@@ -22,6 +22,7 @@ import type { useChatReadTracker } from '@/modules/chat/ui/messages/use-chat-rea
 /** A message keeps its DOM identity when grouping changes around it. */
 export const ChatUserMessageRow = memo(function ChatUserMessageRow({
   message,
+  feedback,
   startsGroup,
   time,
   title,
@@ -33,6 +34,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
   onRestore,
 }: ChatMessageActionHandlers & {
   message: ChatUserMessage | ChatPendingEntry;
+  feedback?: PendingChatMessage;
   startsGroup: boolean;
   time: string;
   title: string;
@@ -57,6 +59,7 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
     message.source.kind === 'social'
       ? message.source.platformName
       : t(`source.${message.source.kind}`);
+  const delivery = message.kind === 'pending' ? message : feedback;
   const privacyLabel = isEncryptedChatMessage(message) ? t('privateEncryptedLabel') : null;
   const SourceIcon = message.source.kind === 'game' ? Gamepad2 : Globe;
   return (
@@ -167,8 +170,8 @@ export const ChatUserMessageRow = memo(function ChatUserMessageRow({
                       : t(`translation.${translation.kind}`)}
                   </p>
                 ) : null}
-                {message.kind === 'pending' ? (
-                  <ChatDeliveryFeedback message={message} onRestore={onRestore} />
+                {delivery ? (
+                  <ChatDeliveryFeedback message={delivery} onRestore={onRestore} />
                 ) : null}
               </div>
             )}

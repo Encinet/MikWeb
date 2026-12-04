@@ -9,6 +9,7 @@ import {
   Search,
   Settings2,
   Shield,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -18,6 +19,7 @@ import type { ReactNode } from 'react';
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import type { AuthAccount } from '@/modules/auth/model/auth-types';
+import { ReauthenticationDialog } from '@/modules/auth/ui/reauthentication-dialog';
 import { closeChatActionMenus } from '@/modules/chat/lib/chat-action-menu-events';
 import { focusChatConversation } from '@/modules/chat/lib/chat-conversation-focus';
 import { keepChatWorkspace } from '@/modules/chat/model/chat-connection';
@@ -69,6 +71,17 @@ const ChatSettings = dynamic(() =>
   import('./settings/chat-settings').then((mod) => mod.ChatSettings),
 );
 
+const ChatPrivateContact = dynamic(() =>
+  import('./settings/chat-private-identities').then(mod => mod.ChatPrivateContact),
+);
+
+type IdentityRecovery = {
+  owner: string;
+  scope: string;
+  version: number;
+  phase: 'verifying' | 'reconnecting' | 'publishing';
+};
+
 type ChatPanelMode = 'search' | 'players' | 'participants';
 const NO_PLAYERS: ChatPeer[] = [];
 
@@ -83,6 +96,32 @@ export function ChatWorkspace({
   const commonT = useTranslations('common');
   const owner = account.playerUuid;
   const chat = useWebChat();
+  const [identityRecovery, setIdentityRecovery] = useState<IdentityRecovery>();
+  const [identityRecoveryError, setIdentityRecoveryError] = useState<string>();
+  const [identityRevision, setIdentityRevision] = useState(0);
+  const { identityReady, privateIdentity } = chat;
+  useEffect(() => {
+    if (
+      !identityReady || identityRecovery?.phase !== 'reconnecting' ||
+      identityRecovery.owner !== owner || identityRecovery.scope === account.chatScope
+    ) return;
+    setIdentityRecovery({ ...identityRecovery, phase: 'publishing' });
+    void privateIdentity({ type: 'recoverRoot', version: identityRecovery.version })
+      .then(() => setIdentityRevision((revision) => revision + 1))
+      .catch((error) => setIdentityRecoveryError(error instanceof Error ? error.message : 'private_identity_unavailable'))
+      .finally(() => setIdentityRecovery(undefined));
+  }, [account.chatScope, owner, identityReady, privateIdentity, identityRecovery]);
+
+  const identityVerification = identityRecovery?.phase === 'verifying' ? (
+    <ReauthenticationDialog
+      account={account}
+      onClose={() => setIdentityRecovery(undefined)}
+      onVerified={() => setIdentityRecovery({ ...identityRecovery, phase: 'reconnecting' })}
+    />
+  ) : null;
+  // Keep the verification dialog mounted when the old login is revoked mid-ceremony.
+  const withIdentityVerification = (content: ReactNode) => <>{content}{identityVerification}</>;
+
   const {
     workspace,
     mutate,
@@ -92,6 +131,7 @@ export function ChatWorkspace({
   } = useChatWorkspace(chat.historyLease, chat.staff);
   const preferences = workspace.preferences;
   const [selected, setSelected] = useState<ChatDestination>({ channel: 'public' });
+  const [identityContact, setIdentityContact] = useState<{ uuid: string; name: string }>();
   const [gameReadableFor, setGameReadableFor] = useState<string | null>(null);
   const [playerQuery, setPlayerQuery] = useState('');
   const [jump, setJump] = useState<ChatMessageJump | null>(null);
@@ -247,11 +287,9 @@ export function ChatWorkspace({
   const webAvailable = Boolean(peer?.webConnections);
   const game = peer && gameSessionsFor(players, owner, peer.playerUuid);
   const consentKey = game ? [key, game.sender, game.target].join(':') : null;
-  const gameOnly = !webAvailable && game?.target ? game : undefined;
+  const gameOnly = !webAvailable && Boolean(game?.target);
   const gameCopy = game && gameReadableFor === consentKey ? game : undefined;
-  const gameDelivery: ChatGameDelivery | undefined = gameCopy
-    ? { sessions: gameCopy }
-    : gameOnly ? { sessions: gameOnly, onlyWhenWebOffline: true } : undefined;
+  const gameDelivery: ChatGameDelivery | undefined = gameCopy ? { sessions: gameCopy } : undefined;
   const available = online && channelAllowed && (isChannel || webAvailable || Boolean(gameDelivery));
   useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
   const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
@@ -271,9 +309,7 @@ export function ChatWorkspace({
     presenceStatus,
     staff: chat.staff,
   });
-  const composeHint = gameOnly
-    ? 'privateWebOffline'
-    : gameCopy ? 'privateGameVisible' : feedback.composeHint;
+  const composeHint = gameCopy ? 'privateGameVisible' : gameOnly ? 'privateWebOffline' : feedback.composeHint;
   const historyWindow = useChatHistoryWindow({
     owner,
     conversation: key,
@@ -370,7 +406,7 @@ export function ChatWorkspace({
     const { connection } = chat;
     const failed = connection.status === 'error';
     const limited = connection.error === 'rate_limited';
-    return (
+    return withIdentityVerification(
       <ChatGate
         state={failed ? 'error' : 'pending'}
         message={
@@ -389,7 +425,7 @@ export function ChatWorkspace({
             {commonT('actions.retry')}
           </button>
         ) : null}
-      </ChatGate>
+      </ChatGate>,
     );
   }
   const navigation = (
@@ -452,7 +488,7 @@ export function ChatWorkspace({
     : conversationArchiveRevision;
   const searchSync = allHistory ? historyOverview : conversationSync;
 
-  return (
+  return withIdentityVerification(
     <section
       className="chat-workspace"
       data-channel={selected.channel}
@@ -555,6 +591,13 @@ export function ChatWorkspace({
             >
               <Search size={19} aria-hidden="true" />
             </button>
+            {selected.channel === 'private' && (
+              <button type="button" className="chat-icon-button" aria-haspopup="dialog"
+                title={t('privateIdentity.verify')} aria-label={t('privateIdentity.verify')}
+                onClick={() => setIdentityContact({ uuid: selected.targetUuid, name: title })}>
+                <ShieldCheck size={19} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="chat-icon-button chat-settings-trigger"
@@ -631,7 +674,7 @@ export function ChatWorkspace({
               ? {
                   gameReadable: Boolean(gameDelivery),
                   webAvailable,
-                  onToggle: webAvailable && consentKey
+                  onToggle: consentKey
                     ? () => setGameReadableFor(gameCopy ? null : consentKey)
                     : undefined,
                 }
@@ -741,6 +784,16 @@ export function ChatWorkspace({
         {overlay === 'settings' ? (
           <Suspense fallback={<LoadingState message={commonT('states.loading')} />}>
             <ChatSettings
+              identity={{ ready: identityReady, request: privateIdentity }}
+              identityRecovery={{
+                pending: !!identityRecovery,
+                error: identityRecoveryError,
+                revision: identityRevision,
+                reauthenticate: (version) => {
+                  setIdentityRecoveryError(undefined);
+                  setIdentityRecovery({ owner, scope: account.chatScope, version, phase: 'verifying' });
+                },
+              }}
               chat={{
                 ...chat,
                 storageFailed,
@@ -748,13 +801,16 @@ export function ChatWorkspace({
               }}
               notifications={notifications}
               appearance={appearance}
-              initialCategory={storageFailed ? 'history' : 'display'}
+              initialCategory={identityRecovery || identityRecoveryError ? 'private' : storageFailed ? 'history' : 'display'}
               preferences={preferences}
               onPreferenceChange={changePreferences}
             />
           </Suspense>
         ) : null}
       </AppDialog>
-    </section>
+      {identityContact && <ChatPrivateContact contact={identityContact}
+        identity={{ ready: chat.identityReady, request: chat.privateIdentity }}
+        close={() => setIdentityContact(undefined)} />}
+    </section>,
   );
 }
