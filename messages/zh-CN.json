@@ -885,7 +885,7 @@
     },
     "saveEncrypted": "在本机以明文保存今后的加密私聊和私聊草稿",
     "privateEncryption": "要求端到端加密",
-    "privateGameOnly": "对方仅在游戏内在线。点锁切换为普通私聊，游戏内可见正文。",
+    "privateGameOnly": "对方仅在游戏内在线。",
     "privateEncryptedLabel": "端到端加密",
     "privateGameVisible": "普通私聊，游戏中可见正文",
     "privateEncrypted": "端到端加密，游戏内仅提醒"

@@ -301,7 +301,7 @@ test('syncs archived pages and excludes offline private threads, deduplicates li
   );
 });
 
-test('private drafts wait for web presence unless game delivery is chosen for that message', async (t) => {
+test('the private chat lock requires web presence and preserves the draft when delivery is blocked', async (t) => {
   const previousFrame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
     configurable: true,
@@ -339,12 +339,13 @@ test('private drafts wait for web presence unless game delivery is chosen for th
   });
   assert.equal(send.disabled, false);
   assert.equal(lock.getAttribute('aria-pressed'), 'true');
+  assert.equal(lock.dataset.state, 'on');
 
   let revision = 1;
-  const webConnections = (count: number) => act(async () => {
+  const webConnections = (count: number, inGame = true) => act(async () => {
     socket.receive({
       type: 'presenceDelta', base: revision, revision: ++revision, remove: [],
-      upsert: [{ index: 0, player: { ...peer, webConnections: count } }],
+      upsert: [{ index: 0, player: { ...peer, webConnections: count, gameSession: inGame ? peer.gameSession : undefined } }],
     });
   });
   const submit = () => act(async () => {
@@ -355,16 +356,22 @@ test('private drafts wait for web presence unless game delivery is chosen for th
 
   await webConnections(0);
   assert.equal(send.disabled, true);
+  assert.equal(lock.disabled, true);
+  assert.equal(lock.dataset.state, 'unavailable');
+  await act(async () => lock.click());
   assert.equal(lock.getAttribute('aria-pressed'), 'true');
   assert.equal(input.value, draft);
-  const hint = document.querySelector('.chat-compose-hint');
-  assert.equal(hint?.textContent, translations.chat.privateGameOnly);
-  assert.equal(send.getAttribute('aria-describedby'), hint?.id);
+  const hint = form.querySelector('[role="status"]');
+  assert.ok(hint);
+  assert.ok(hint.classList.contains('sr-only'));
+  assert.equal(hint.textContent, translations.chat.privateGameOnly);
+  assert.equal(send.getAttribute('aria-describedby'), hint.id);
   await submit();
   assert.equal(server.sends.length, 0);
 
   await webConnections(1);
   assert.equal(send.disabled, false);
+  assert.equal(lock.disabled, false);
   assert.equal(input.value, draft);
   assert.equal(server.sends.length, 0);
 
@@ -374,18 +381,25 @@ test('private drafts wait for web presence unless game delivery is chosen for th
   assert.equal(lock.disabled, true);
   assert.equal(send.disabled, true);
   assert.equal(input.value, draft);
-  assert.equal(document.querySelector('.chat-compose-hint')?.textContent, translations.chat.privateOffline);
+  assert.equal(hint.textContent, translations.chat.privateOffline);
 
-  await webConnections(0);
+  await webConnections(1);
   await act(async () => lock.click());
   assert.equal(lock.getAttribute('aria-pressed'), 'false');
+  assert.equal(lock.dataset.state, 'off');
+  await webConnections(0);
   assert.equal(lock.disabled, true);
+  assert.equal(lock.dataset.state, 'unavailable');
   assert.equal(send.disabled, false);
   await submit();
   assert.equal(server.sends.length, 1);
   assert.equal(input.value, '');
   assert.equal(lock.getAttribute('aria-pressed'), 'true');
   assert.equal(send.disabled, true);
+
+  await webConnections(1, false);
+  assert.equal(lock.disabled, true);
+  assert.equal(lock.dataset.state, 'on');
 });
 
 test('new sends preserve older failed messages and their recoverable text', async () => {

@@ -625,7 +625,8 @@ export function ChatWorkspace({
             selected.channel === 'private'
               ? {
                   gameReadable: Boolean(gameCopy),
-                  onToggle: consentKey && (!gameCopy || webAvailable)
+                  webAvailable,
+                  onToggle: webAvailable && consentKey
                     ? () => setGameReadableFor(gameCopy ? null : consentKey)
                     : undefined,
                 }

@@ -885,7 +885,7 @@
     },
     "saveEncrypted": "Save future encrypted messages and private drafts as plain text on this device",
     "privateEncryption": "Require end-to-end encryption",
-    "privateGameOnly": "They’re only online in game. Select the lock to make this message readable in game.",
+    "privateGameOnly": "They’re only online in game.",
     "privateEncryptedLabel": "End-to-end encrypted",
     "privateGameVisible": "Standard private message, readable in game",
     "privateEncrypted": "End-to-end encrypted. Only a notice appears in game."

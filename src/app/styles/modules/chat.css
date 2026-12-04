@@ -767,19 +767,42 @@ button.chat-icon-button:not(:disabled):active {
 .chat-compose-actions {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: clamp(0.625rem, 2cqi, 0.875rem);
   flex: none;
 }
 .chat-icon-button.chat-compose-privacy {
+  --chat-privacy-color: var(--theme-status-success);
+  --chat-privacy-surface: color-mix(in srgb, var(--chat-privacy-color) 12%, var(--theme-surface-modal));
+  position: relative;
   padding: 0;
+  color: var(--chat-privacy-color);
+  background: var(--chat-privacy-surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent);
 }
-.chat-compose-privacy[aria-pressed="false"] {
-  color: var(--theme-accent-amber-strong);
-  background: color-mix(in srgb, currentColor 10%, transparent);
+.chat-icon-button.chat-compose-privacy[data-state="off"] {
+  --chat-privacy-color: var(--theme-accent-amber-strong);
 }
-.chat-compose-privacy[aria-pressed="false"]:not(:disabled):is(:hover, :active) {
-  color: var(--theme-accent-amber-strong);
-  background: color-mix(in srgb, currentColor 17%, transparent);
+.chat-icon-button.chat-compose-privacy[data-state="unavailable"] {
+  --chat-privacy-color: var(--theme-text-muted-strong);
+  --chat-privacy-surface: var(--theme-surface-modal);
+  cursor: not-allowed;
+}
+.chat-compose-privacy[data-state="unavailable"]::after {
+  position: absolute;
+  inline-size: 1.35rem;
+  block-size: 0;
+  border-block-start: 2px solid currentColor;
+  border-radius: 999px;
+  box-shadow: 0 2px var(--chat-privacy-surface);
+  transform: rotate(45deg);
+  content: "";
+}
+.chat-icon-button.chat-compose-privacy:not(:disabled):is(:hover, :active) {
+  color: var(--chat-privacy-color);
+  background: color-mix(in srgb, currentColor 22%, var(--theme-surface-modal));
+}
+.chat-workspace .chat-compose-privacy:disabled {
+  opacity: 1;
 }
 .chat-send {
   width: 44px;
@@ -862,20 +885,14 @@ button.chat-icon-button:not(:disabled):active {
 .chat-character-count.is-over-limit {
   color: var(--theme-accent-red);
 }
-.chat-compose-hint,
 .chat-compose-error {
   width: min(100%, var(--chat-content-width));
   margin: 0.45rem auto 0;
   padding-inline: 0.75rem;
+  color: var(--theme-accent-red);
   font-size: 0.8125rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-.chat-compose-hint {
-  color: var(--theme-text-muted-strong);
-}
-.chat-compose-error {
-  color: var(--theme-accent-red);
 }
 .chat-dialog.app-dialog-window {
   --app-dialog-width: 26rem;

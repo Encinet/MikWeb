@@ -38,7 +38,7 @@ export function ChatComposer({
   connectionMessage: string | null;
   peers: ChatPeer[];
   history: ChatInputHistoryEntry[];
-  privacy?: { gameReadable: boolean; onToggle?: () => void };
+  privacy?: { gameReadable: boolean; webAvailable: boolean; onToggle?: () => void };
   onRetry: () => void;
   onChange: (value: string) => void;
   onSend: () => void;
@@ -55,9 +55,12 @@ export function ChatComposer({
   const action = t(connected ? 'send' : limited ? 'connection.limited' : 'connection.retry');
   const Icon = connected ? Send : limited ? Clock3 : RotateCw;
   const gameReadable = privacy?.gameReadable ?? false;
-  const PrivacyIcon = gameReadable ? LockKeyholeOpen : LockKeyhole;
-  const visibleHint = connected ? hint : null;
-  const describedBy = visibleHint || !connected ? hintId : undefined;
+  const privacyState = connected && privacy?.webAvailable
+    ? (gameReadable ? 'off' : 'on')
+    : 'unavailable';
+  const PrivacyIcon = privacyState === 'off' ? LockKeyholeOpen : LockKeyhole;
+  const description = connected ? hint : (connectionMessage ?? status);
+  const describedBy = description ? hintId : undefined;
   const placeholder = connected
     ? t('composePlaceholder', { channel: title })
     : t('messagePlaceholder');
@@ -74,6 +77,9 @@ export function ChatComposer({
         <label htmlFor={composeId} className="sr-only">
           {t('composeLabel', { channel: title })}
         </label>
+        <span id={hintId} className="sr-only" role="status">
+          {description}
+        </span>
         <ChatMentionInput
           inputRef={inputRef}
           id={composeId}
@@ -98,14 +104,15 @@ export function ChatComposer({
             <button
               type="button"
               className="chat-icon-button chat-compose-privacy"
+              data-state={privacyState}
               aria-label={t('privateEncryption')}
               aria-pressed={!gameReadable}
               aria-describedby={describedBy}
-              title={visibleHint ?? (connected ? t('privateEncrypted') : status)}
+              title={description ?? t('privateEncrypted')}
               disabled={!connected || !privacy.onToggle}
               onClick={privacy.onToggle}
             >
-              <PrivacyIcon size={18} aria-hidden="true" />
+              <PrivacyIcon size={20} aria-hidden="true" />
             </button>
           ) : null}
           <button
@@ -130,9 +137,6 @@ export function ChatComposer({
           </button>
         </div>
       </form>
-      <p id={hintId} className={visibleHint ? 'chat-compose-hint' : 'sr-only'} role="status">
-        {connected ? visibleHint : (connectionMessage ?? status)}
-      </p>
       {actionError ? (
         <p className="chat-compose-error" role="alert">
           {actionError}
