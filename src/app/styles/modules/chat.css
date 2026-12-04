@@ -742,14 +742,6 @@ button.chat-icon-button:not(:disabled):active {
   grid-area: 3 / 1;
   padding: 0.25rem var(--chat-gutter) 1.5rem;
 }
-.chat-compose-delivery {
-  width: min(100%, var(--chat-content-width));
-  margin: 0 auto 0.5rem;
-  padding-inline: 0.75rem;
-  color: var(--theme-text-muted-strong);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
 /* Composite fields own their focus edge; nested buttons retain their own keyboard focus. */
 .chat-input-surface {
   border: 0;
@@ -846,8 +838,18 @@ button.chat-icon-button:not(:disabled):active {
   transform: rotate(45deg);
   content: "";
 }
-.chat-compose-privacy-control:not([data-hint-dismissed]):has(> :focus-visible) .chat-compose-privacy-hint {
+.chat-compose-privacy-control:focus-visible {
+  outline: 2px solid var(--theme-accent-strong);
+  outline-offset: 3px;
+  border-radius: 0.95rem;
+}
+.chat-compose-privacy-control:not([data-hint-dismissed]):is(:focus-visible, :has(> :focus-visible)) .chat-compose-privacy-hint {
   visibility: visible;
+}
+@media (hover: none) {
+  .chat-compose-privacy-control:not([data-hint-dismissed]):focus .chat-compose-privacy-hint {
+    visibility: visible;
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .chat-compose-privacy-control:not([data-hint-dismissed]):hover .chat-compose-privacy-hint {

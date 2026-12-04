@@ -92,10 +92,14 @@ test('the private lock becomes unavailable when the recipient leaves web chat', 
     assert.equal(send.disabled, false);
 
     await act(async () => browser.root.render(<Harness webAvailable={false} />));
-    const notice = document.querySelector('.chat-compose-delivery');
-    assert.ok(notice);
-    assert.equal(notice.textContent, chat.privateWebOffline);
-    assert.equal(lock.getAttribute('aria-describedby'), notice.id);
+    const tooltip = document.querySelector('[role="tooltip"]');
+    assert.ok(tooltip);
+    assert.equal(tooltip.textContent, chat.privateWebOffline);
+    assert.equal(lock.getAttribute('aria-describedby'), tooltip.id);
+    assert.equal(lock.parentElement?.getAttribute('aria-describedby'), tooltip.id);
+    assert.equal(lock.parentElement?.tabIndex, 0);
+    assert.equal(document.querySelector('[role="status"]')?.textContent, '');
+    assert.notEqual(send.title, chat.privateWebOffline);
     assert.equal(lock.dataset.state, 'unavailable');
     assert.equal(lock.hasAttribute('aria-pressed'), false);
     assert.equal(lock.disabled, true);
@@ -105,7 +109,8 @@ test('the private lock becomes unavailable when the recipient leaves web chat', 
     assert.equal(document.querySelector('input')?.value, 'Unsent draft');
 
     await act(async () => browser.root.render(<Harness webAvailable />));
-    assert.equal(document.querySelector('.chat-compose-delivery'), null);
+    assert.equal(lock.parentElement?.hasAttribute('tabindex'), false);
+    assert.equal(tooltip.textContent, chat.privateEncrypted);
     assert.equal(lock.disabled, false);
     assert.equal(lock.getAttribute('aria-pressed'), 'true');
   } finally {

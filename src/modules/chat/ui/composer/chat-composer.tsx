@@ -54,7 +54,7 @@ export function ChatComposer({
   useEffect(() => {
     if (!hasPrivacy) return;
     const dismissHint = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && privacyControl.current?.matches(':hover, :has(:focus-visible)')) {
+      if (event.key === 'Escape' && privacyControl.current?.matches(':hover, :focus-within')) {
         setPrivacyHintDismissed(true);
       }
     };
@@ -73,16 +73,18 @@ export function ChatComposer({
     connected && privacy?.webAvailable ? (gameReadable ? 'off' : 'on') : 'unavailable';
   const PrivacyIcon = privacyState === 'off' ? LockKeyholeOpen : LockKeyhole;
   const description = connected ? hint : (connectionMessage ?? status);
-  const describedBy = description ? hintId : undefined;
-  const showDeliveryNotice = connected && privacy && !privacy.webAvailable && description;
+  const privacyDisabled = privacyState === 'unavailable' || !privacy?.onToggle;
+  const offlineTooltip = connected && privacy && !privacy.webAvailable;
+  const composerDescription = offlineTooltip ? null : description;
+  const describedBy = composerDescription ? hintId : undefined;
   const placeholder = connected
     ? t('composePlaceholder', { channel: title })
     : t('messagePlaceholder');
   const actionError = error ?? (connection.status === 'error' ? connectionMessage : null);
   return (
     <div className="chat-compose-area">
-      <p id={hintId} className={showDeliveryNotice ? 'chat-compose-delivery' : 'sr-only'} role="status">
-        {description}
+      <p id={hintId} className="sr-only" role="status">
+        {composerDescription}
       </p>
       <form
         className="chat-compose chat-input-surface"
@@ -119,7 +121,17 @@ export function ChatComposer({
               ref={privacyControl}
               className="chat-compose-privacy-control"
               data-hint-dismissed={privacyHintDismissed || undefined}
+              tabIndex={privacyDisabled ? 0 : undefined}
+              role={privacyDisabled ? 'group' : undefined}
+              aria-label={privacyDisabled ? t('privateEncryption') : undefined}
+              aria-describedby={privacyDisabled ? privacyHintId : undefined}
               onPointerEnter={() => setPrivacyHintDismissed(false)}
+              onPointerUp={(event) => {
+                if (privacyDisabled && event.pointerType === 'touch') {
+                  setPrivacyHintDismissed(false);
+                  event.currentTarget.focus({ preventScroll: true });
+                }
+              }}
               onFocus={() => setPrivacyHintDismissed(false)}
             >
               <button
@@ -128,17 +140,15 @@ export function ChatComposer({
                 data-state={privacyState}
                 aria-label={t('privateEncryption')}
                 aria-pressed={privacyState === 'unavailable' ? undefined : !gameReadable}
-                aria-describedby={showDeliveryNotice ? hintId : privacyHintId}
-                disabled={privacyState === 'unavailable' || !privacy.onToggle}
+                aria-describedby={privacyHintId}
+                disabled={privacyDisabled}
                 onClick={privacy.onToggle}
               >
                 <PrivacyIcon size={20} aria-hidden="true" />
               </button>
-              {!showDeliveryNotice ? (
-                <span id={privacyHintId} role="tooltip" className="chat-compose-privacy-hint">
-                  <span>{description ?? t('privateEncrypted')}</span>
-                </span>
-              ) : null}
+              <span id={privacyHintId} role="tooltip" className="chat-compose-privacy-hint">
+                <span>{description ?? t('privateEncrypted')}</span>
+              </span>
             </span>
           ) : null}
           <button
@@ -146,7 +156,7 @@ export function ChatComposer({
             type={connected ? 'submit' : 'button'}
             aria-label={action}
             aria-describedby={describedBy}
-            title={connectionMessage ?? hint ?? action}
+            title={connectionMessage ?? composerDescription ?? action}
             disabled={connected ? !canSend : limited}
             onClick={
               !connected && !limited
