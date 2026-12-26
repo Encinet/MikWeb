@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { HistoryStreams } from './history-stream-fixture';
-import { test } from 'node:test';
+import { onTestFinished, test, vi } from 'bun:test';
 import type { ChatAuthorizationResult } from '@/modules/chat/lib/connection/chat-authorization';
 import { authorizeChat } from '@/modules/chat/lib/connection/chat-authorization';
 import type {
@@ -244,9 +244,9 @@ test('late HTTP success cannot register a stopped or replacement connection', as
   h.session.stop();
 });
 
-test('history requests and live traffic stay independent without Promise.withResolvers', async (t) => {
+test('history requests and live traffic stay independent without Promise.withResolvers', async () => {
   const native = Object.getOwnPropertyDescriptor(Promise, 'withResolvers')!;
-  t.after(() => Object.defineProperty(Promise, 'withResolvers', native));
+  onTestFinished(() => { Object.defineProperty(Promise, 'withResolvers', native); });
   Object.defineProperty(Promise, 'withResolvers', { ...native, value: undefined });
 
   const h = harness();
@@ -382,18 +382,19 @@ test('history failures and late timed-out pages preserve the live connection and
   assert.equal(h.clock.timers.size, 0);
 });
 
-test('chat authorization with a missing scope stops before making an HTTP request', async (t) => {
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ok:true}));
+test('chat authorization with a missing scope stops before making an HTTP request', async () => {
+  const request = vi.fn(async () => Response.json({ ok: true }));
+  vi.stubGlobal('fetch', request);
   await assert.rejects(
     authorizeChat('a'.repeat(43), 'test-channel-binding', new AbortController().signal, ''),
     /invalid_chat_scope/,
   );
-  assert.equal(request.mock.callCount(), 0);
+  assert.equal(request.mock.calls.length, 0);
 });
 
-test('a successful HTTP status must carry the MikData authorization confirmation', async (t) => {
+test('a successful HTTP status must carry the MikData authorization confirmation', async () => {
   const responses = [new Response(''), Response.json({ ok: false }), Response.json({ ok: true })];
-  t.mock.method(globalThis, 'fetch', async () => responses.shift()!);
+  vi.stubGlobal('fetch', async () => responses.shift()!);
   const authorize = () => authorizeChat('a'.repeat(43), 'test-channel-binding', new AbortController().signal, chatScope);
   await assert.rejects(authorize());
   await assert.rejects(authorize(), /invalid_response/);
@@ -414,14 +415,10 @@ test('network recovery uses the socket owner’s global event target and release
 });
 
 test('a late HTTP error body cannot stop a replacement chat connection', async () => {
-  const originalFetch = globalThis.fetch;
-  let finishBody!: (value: unknown) => void;
+  const body = Promise.withResolvers<unknown>();
   let readingBody = false;
   let requests = 0;
-  const body = new Promise<unknown>((resolve) => {
-    finishBody = resolve;
-  });
-  globalThis.fetch = async (input, init) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(input, '/api/chat/connect');
     assert.equal(init?.method, 'POST');
     assert.deepEqual(JSON.parse(String(init?.body)), {
@@ -435,11 +432,11 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
     Object.defineProperty(response, 'json', {
       value: () => {
         readingBody = true;
-        return body;
+        return body.promise;
       },
     });
     return response;
-  };
+  });
   const h = harness(browserChatEnvironment(chatScope).authorize);
   try {
     h.session.retry();
@@ -449,7 +446,7 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
     h.session.recover();
     await h.online();
     await until(() => requests === 2);
-    finishBody({ error: 'unauthenticated' });
+    body.resolve({ error: 'unauthenticated' });
     for (let i = 0; i < 10; i++) await Promise.resolve();
     assert.equal(h.state().status, 'online');
     assert.equal(h.transports.length, 2);
@@ -458,23 +455,22 @@ test('a late HTTP error body cannot stop a replacement chat connection', async (
     assert.equal(h.session.send({ channel: 'public' }, 'Still here').ok, true);
   } finally {
     h.session.stop();
-    globalThis.fetch = originalFetch;
   }
 });
 
-test('a rate-limited reconnect waits for the cooldown and restores history access automatically', async (t) => {
+test('a rate-limited reconnect waits for the cooldown and restores history access automatically', async () => {
   const responses = [
     Response.json({ok:true}),
     Response.json({ error: 'rate_limited', retryAfterSeconds: 42 }, { status: 429 }),
     Response.json({ok:true}),
   ];
-  t.mock.method(globalThis, 'fetch', async () => {
+  vi.stubGlobal('fetch', async () => {
     const response = responses.shift();
     assert.ok(response);
     return response;
   });
   const h = harness(browserChatEnvironment(chatScope).authorize);
-  t.after(() => h.session.stop());
+  onTestFinished(() => h.session.stop());
 
   h.session.retry();
   const first = await h.online();
@@ -498,11 +494,11 @@ test('a rate-limited reconnect waits for the cooldown and restores history acces
   assert.equal(h.refreshes(), 0);
 });
 
-test('recovery honors a live cooldown and can reconnect when its timer has been suspended', async (t) => {
+test('recovery honors a live cooldown and can reconnect when its timer has been suspended', async () => {
   const h = harness(async () => ({
     ok: false, status: 429, error: 'rate_limited', retryAfterMs: 42_000,
   }));
-  t.after(() => h.session.stop());
+  onTestFinished(() => h.session.stop());
   h.session.retry();
   h.hello();
   await until(() => h.state().error === 'rate_limited');
@@ -521,14 +517,14 @@ test('recovery honors a live cooldown and can reconnect when its timer has been 
   assert.equal(h.transports.length, 2);
 });
 
-test('a stalled authorization response is aborted and the next attempt can connect', async (t) => {
+test('a stalled authorization response is aborted and the next attempt can connect', async () => {
   let stalled: AbortSignal | undefined;
   const h = harness(async (_id, _key, signal) => {
     if (stalled) return { ok: true };
     stalled = signal;
     return new Promise(() => {});
   });
-  t.after(() => h.session.stop());
+  onTestFinished(() => h.session.stop());
   h.session.retry();
   const first = h.hello();
   await until(() => stalled !== undefined);
@@ -541,10 +537,10 @@ test('a stalled authorization response is aborted and the next attempt can conne
   assert.equal(h.state().status, 'online');
 });
 
-test('restored connectivity replaces a stale socket or pending handshake immediately', async (t) => {
+test('restored connectivity replaces a stale socket or pending handshake immediately', async () => {
   for (const authorized of [false, true]) {
     const h = harness();
-    t.after(() => h.session.stop());
+    onTestFinished(() => h.session.stop());
     h.session.retry();
     const first = authorized ? await h.online() : h.transports[0];
     if (!authorized) first.readyState = 'connecting';
@@ -567,9 +563,9 @@ test('restored connectivity replaces a stale socket or pending handshake immedia
   }
 });
 
-test('restored connectivity restarts backoff at the shortest delay', (t) => {
+test('restored connectivity restarts backoff at the shortest delay', () => {
   const h = harness();
-  t.after(() => h.session.stop());
+  onTestFinished(() => h.session.stop());
   h.session.retry();
   h.transports[0].close();
   h.clock.advance(1750);
@@ -582,14 +578,14 @@ test('restored connectivity restarts backoff at the shortest delay', (t) => {
   assert.equal(h.transports.length, 4);
 });
 
-test('manual retry aborts stalled authorization and preserves an authorized connection', async (t) => {
+test('manual retry aborts stalled authorization and preserves an authorized connection', async () => {
   let stalled: AbortSignal | undefined;
   const h = harness(async (_id, _key, signal) => {
     if (stalled) return { ok: true };
     stalled = signal;
     return new Promise(() => {});
   });
-  t.after(() => h.session.stop());
+  onTestFinished(() => h.session.stop());
   h.session.retry();
   const first = h.hello();
   await until(() => stalled !== undefined);

@@ -1,12 +1,12 @@
+import { afterEach, test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { loadSponsors } from '@/modules/sponsor/lib/sponsor-api';
 import type { Sponsor, SponsorOrder } from '@/modules/sponsor/model/sponsor-types';
 import { createSponsorWall } from '@/modules/sponsor/model/sponsor-wall-data';
 import { clearFetchValidatedJsonBrowserCache } from '@/shared/api/fetch-validated-json';
 
-import { createBrowserEnvironment } from '../support/browser-environment';
+afterEach(() => clearFetchValidatedJsonBrowserCache());
 
 const latestOrder: SponsorOrder = {
   amount: '100.01',
@@ -78,69 +78,65 @@ test('the sponsor wall sorts sponsors and public messages by most recent order',
   );
 });
 
-test('sponsors and orders retain API order and can use the last complete snapshot', async (t) => {
-  const environment = createBrowserEnvironment();
-  try {
-    const request = t.mock.method(globalThis, 'fetch', async () =>
+test('sponsors and orders retain API order and can use the last complete snapshot', async () => {
+  vi.stubGlobal('window', {});
+  using request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () =>
       Response.json(sponsors, { headers: { 'X-Sponsor-Data': 'stale' } }),
     );
-    const snapshot = { status: 'success', data: sponsors };
-    assert.deepEqual(await loadSponsors(errorMessage, false), snapshot);
-    assert.deepEqual(await loadSponsors(errorMessage, false), snapshot);
-    assert.equal(request.mock.callCount(), 1);
+  const snapshot = { status: 'success', data: sponsors };
+  assert.deepEqual(await loadSponsors(errorMessage, false), snapshot);
+  assert.deepEqual(await loadSponsors(errorMessage, false), snapshot);
+  assert.equal(request.mock.calls.length, 1);
 
-    request.mock.mockImplementation(async () =>
-      Response.json([], { headers: { 'X-Sponsor-Data': 'complete' } }),
-    );
-    assert.deepEqual(await loadSponsors(errorMessage, true), {
-      status: 'success',
-      data: [],
-    });
-    assert.equal(request.mock.callCount(), 2);
-  } finally {
-    clearFetchValidatedJsonBrowserCache();
-    await environment.close();
-  }
+  request.mockImplementation(async () =>
+    Response.json([], { headers: { 'X-Sponsor-Data': 'complete' } }),
+  );
+  assert.deepEqual(await loadSponsors(errorMessage, true), {
+    status: 'success',
+    data: [],
+  });
+  assert.equal(request.mock.calls.length, 2);
 });
 
-test('partial results are unavailable even with valid rows or an empty list and are not cached', async (t) => {
-  const environment = createBrowserEnvironment();
-  try {
-    const request = t.mock.method(globalThis, 'fetch', async () =>
+test('partial results are unavailable even with valid rows or an empty list and are not cached', async () => {
+  vi.stubGlobal('window', {});
+  using request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () =>
       Response.json(sponsors, { headers: { 'X-Sponsor-Data': 'partial' } }),
     );
-    const unavailable = { status: 'invalid-data', error: errorMessage };
-    assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
+  const unavailable = { status: 'invalid-data', error: errorMessage };
+  assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
 
-    request.mock.mockImplementation(async () =>
-      Response.json([{ ...sponsors[0], totalAmount: undefined }], {
-        headers: { 'X-Sponsor-Data': 'partial' },
-      }),
-    );
-    assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
+  request.mockImplementation(async () =>
+    Response.json([{ ...sponsors[0], totalAmount: undefined }], {
+      headers: { 'X-Sponsor-Data': 'partial' },
+    }),
+  );
+  assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
 
-    request.mock.mockImplementation(async () =>
-      Response.json([], { headers: { 'X-Sponsor-Data': 'partial' } }),
-    );
-    assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
+  request.mockImplementation(async () =>
+    Response.json([], { headers: { 'X-Sponsor-Data': 'partial' } }),
+  );
+  assert.deepEqual(await loadSponsors(errorMessage, false), unavailable);
 
-    request.mock.mockImplementation(async () =>
-      Response.json(sponsors, { headers: { 'X-Sponsor-Data': 'complete' } }),
-    );
-    assert.deepEqual(await loadSponsors(errorMessage, false), {
-      status: 'success',
-      data: sponsors,
-    });
-    assert.equal(request.mock.callCount(), 4);
-  } finally {
-    clearFetchValidatedJsonBrowserCache();
-    await environment.close();
-  }
+  request.mockImplementation(async () =>
+    Response.json(sponsors, { headers: { 'X-Sponsor-Data': 'complete' } }),
+  );
+  assert.deepEqual(await loadSponsors(errorMessage, false), {
+    status: 'success',
+    data: sponsors,
+  });
+  assert.equal(request.mock.calls.length, 4);
 });
 
-test('sponsors reject invalid records and accept snapshots without the freshness header', async (t) => {
+test('sponsors reject invalid records and accept snapshots without the freshness header', async () => {
   const valid = sponsors[0];
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.json([valid]));
+  using request = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json([valid]));
   assert.deepEqual(await loadSponsors(errorMessage, false), {
     status: 'success',
     data: [valid],
@@ -162,7 +158,7 @@ test('sponsors reject invalid records and accept snapshots without the freshness
     [{ ...valid, orders: [{ ...latestOrder, at: '2026-11-22T01:12:23+00:00' }] }],
     [{ ...valid, orders: [{ ...latestOrder, message: null }] }],
   ]) {
-    request.mock.mockImplementation(async () => Response.json(payload));
+    request.mockImplementation(async () => Response.json(payload));
     assert.deepEqual(await loadSponsors(errorMessage, true), {
       status: 'invalid-data',
       error: errorMessage,

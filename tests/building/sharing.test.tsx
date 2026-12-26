@@ -1,15 +1,17 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { act } from 'react';
-import {
-  getBuildingShareData,
-  getBuildingUrl,
-} from '@/modules/building/lib/building-links';
+
 import { localizeBuilding } from '@/modules/building/model/building-api';
-import type { BuildingImageUrls, BuildingWithImageUrls } from '@/modules/building/model/building-types';
+import type {
+  BuildingImageUrls,
+  BuildingWithImageUrls,
+} from '@/modules/building/model/building-types';
 import { useBuildingCardShare } from '@/modules/building/model/use-building-card-share';
 import { useBuildingGallery } from '@/modules/building/model/use-building-gallery';
 import type { AppLocale } from '@/shared/i18n/routing';
+
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 const building: BuildingWithImageUrls = {
@@ -117,7 +119,6 @@ function imageResponse(bytes: string) {
 
 test('card sharing downloads only on demand, cancels stale requests and shares the prepared PNG', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: {
     url: string;
     signal: AbortSignal;
@@ -125,7 +126,7 @@ test('card sharing downloads only on demand, cancels stale requests and shares t
   }[] = [];
   let state: ReturnType<typeof useBuildingCardShare> | undefined;
   let shared: ShareData | undefined;
-  let shareError: unknown;
+  let shareError: DOMException | undefined;
   let shareCount = 0;
   Object.defineProperty(navigator, 'canShare', {
     configurable: true,
@@ -139,11 +140,14 @@ test('card sharing downloads only on demand, cancels stale requests and shares t
       shared = data;
     },
   });
-  globalThis.fetch = ((input: string, init: RequestInit) =>
-    new Promise<Response>((resolve) => {
-      assert.ok(init.signal);
-      requests.push({ url: input, signal: init.signal, resolve });
-    })) as typeof fetch;
+  vi.stubGlobal(
+    'fetch',
+    (input: string, init: RequestInit) =>
+      new Promise<Response>((resolve) => {
+        assert.ok(init.signal);
+        requests.push({ url: input, signal: init.signal, resolve });
+      }),
+  );
   const render = (locale: AppLocale) =>
     act(async () => {
       environment.root.render(
@@ -231,7 +235,6 @@ test('card sharing downloads only on demand, cancels stale requests and shares t
     await prepare();
     assert.equal(requests.length, 4);
   } finally {
-    globalThis.fetch = previousFetch;
     await environment.close();
   }
 });
@@ -306,7 +309,13 @@ test('gallery recognizes the actual selected format from an already loaded cover
   try {
     await act(async () =>
       environment.root.render(
-        <GalleryHarness modal images={[first, second]} onState={(state) => { gallery = state; }} />,
+        <GalleryHarness
+          modal
+          images={[first, second]}
+          onState={(state) => {
+            gallery = state;
+          }}
+        />,
       ),
     );
     assert.equal(gallery.loading, false);

@@ -1,36 +1,27 @@
+import { onTestFinished, test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { authRequest } from '@/modules/auth/lib/auth-request';
 import { withRequestTimeout } from '@/shared/lib/request-timeout';
 
 test('authentication works without AbortSignal.any or timeout and releases completed request listeners', async () => {
-  const descriptors = new Map(
-    ['any', 'timeout'].map((key) => [key, Object.getOwnPropertyDescriptor(AbortSignal, key)]),
+  vi.stubGlobal(
+    'AbortSignal',
+    Object.assign(class extends AbortSignal {}, { any: undefined, timeout: undefined }),
   );
-  const originalFetch = globalThis.fetch;
   const observed: { signal: AbortSignal | null } = { signal: null };
-  for (const key of descriptors.keys())
-    Object.defineProperty(AbortSignal, key, { configurable: true, value: undefined });
-  globalThis.fetch = (async (_input, options) => {
+  vi.stubGlobal('fetch', async (_input: RequestInfo | URL, options?: RequestInit) => {
     observed.signal = options?.signal ?? null;
     return Response.json({ confirmed: true });
-  }) as typeof fetch;
-  try {
-    const parent = new AbortController();
-    assert.deepEqual(await authRequest('/api/auth/test', { signal: parent.signal }), {
-      confirmed: true,
-    });
-    assert.ok(observed.signal);
-    assert.notEqual(observed.signal, parent.signal);
-    parent.abort(new Error('Cancelled after completion'));
-    assert.equal(observed.signal.aborted, false);
-  } finally {
-    globalThis.fetch = originalFetch;
-    for (const [key, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(AbortSignal, key, descriptor);
-      else Reflect.deleteProperty(AbortSignal, key);
-    }
-  }
+  });
+  const parent = new AbortController();
+  assert.deepEqual(await authRequest('/api/auth/test', { signal: parent.signal }), {
+    confirmed: true,
+  });
+  assert.ok(observed.signal);
+  assert.notEqual(observed.signal, parent.signal);
+  parent.abort(new Error('Cancelled after completion'));
+  assert.equal(observed.signal.aborted, false);
 });
 
 test('request timeouts remain active while the response body is being consumed', async () => {
@@ -73,6 +64,10 @@ test('parent cancellation propagates the original reason, including already canc
 
 test('completed requests and failures clear timers and detach cancellation listeners', async () => {
   const parent = new AbortController();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const observed: { completed: AbortSignal | null; failed: AbortSignal | null } = {
     completed: null,
     failed: null,
@@ -97,7 +92,8 @@ test('completed requests and failures clear timers and detach cancellation liste
     (error) => error === failure,
   );
   parent.abort();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(vi.getTimerCount(), 0);
+  await vi.advanceTimersByTimeAsync(15);
   assert.ok(observed.completed);
   assert.ok(observed.failed);
   assert.equal(observed.completed.aborted, false);

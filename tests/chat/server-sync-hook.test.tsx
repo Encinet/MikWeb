@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { HistoryStreams } from './history-stream-fixture';
 import { NextIntlClientProvider } from 'next-intl';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test, vi } from 'bun:test';
 import { act } from 'react';
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
 import { PrivateSession } from '@/modules/chat/lib/connection/chat-private-session';
@@ -26,6 +26,7 @@ import { ChatMessageList } from '@/modules/chat/ui/messages/chat-message-list';
 import { useChatScroll } from '@/modules/chat/ui/messages/use-chat-scroll';
 import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
+import { until } from '../support/wait-for-react';
 import { testPrivateChannel, message, OWNER, order, PEER, player } from './fixtures';
 
 class Socket implements ChatSessionTransport {
@@ -246,13 +247,6 @@ async function mount(verified = true, content = <Harness />) {
       </AuthStateContext>,
     ),
   );
-}
-async function until(check: () => boolean) {
-  for (let attempt = 0; attempt < 400 && !check(); attempt++)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  assert.ok(check(), 'History synchronization did not settle');
 }
 function complete() {
   const history = Object.values(state().serverHistory);
@@ -682,7 +676,7 @@ async function mountPrivateFeedback() {
     wire(request, written, guard);
   }, emit);
   server.hold = false;
-  await mount(true, <NextIntlClientProvider locale="en" messages={translations}><Feedback /></NextIntlClientProvider>);
+  await mount(true, <NextIntlClientProvider timeZone="UTC" locale="en" messages={translations}><Feedback /></NextIntlClientProvider>);
   await until(() => complete() && requests.some(request => request.type === 'privateRegister'));
   return requests;
 }
@@ -703,7 +697,7 @@ async function openPrivateDebugDetails() {
   return dialog;
 }
 
-test('an offline recipient rejection retains the unsent draft and keeps debug reports free of plaintext', async t => {
+test('an offline recipient rejection retains the unsent draft and keeps debug reports free of plaintext', async () => {
   const requests = await mountPrivateFeedback();
   const secret = 'keep the message body out of the report';
   await act(async () => { assert.ok(state().send(feedbackDestination, secret)); });
@@ -721,9 +715,10 @@ test('an offline recipient rejection retains the unsent draft and keeps debug re
   assert.ok(report.includes(state().pending[0].requestId) && !report.includes(secret));
   assert.match(report, /mikd rejected the endpoint lookup/);
   assert.doesNotMatch(report, /Ciphertext handed to WebSocket/);
-  let copied = '';
-  t.mock.method(navigator.clipboard, 'writeText', async (value: string) => { copied = value; });
+  using clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
   await act(async () => dialog.querySelector<HTMLButtonElement>('.copy-button')!.click());
+  assert.equal(clipboard.mock.calls.length, 1);
+  const [[copied]] = clipboard.mock.calls;
   assert.ok(copied.includes(state().pending[0].requestId) && !copied.includes(secret));
   assert.match(copied, /mikd rejected the endpoint lookup/);
   assert.doesNotMatch(copied, /Ciphertext handed to WebSocket/);

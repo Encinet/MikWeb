@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 
 import type { PageCommand, WorkerUpdate } from '@/modules/chat/lib/connection/chat-port';
 import type {

@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
+
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { afterEach, test } from 'bun:test';
 import {
   clearHistoryThrough,
   loadChatWorkspace,
@@ -23,7 +25,6 @@ import {
   historyMessageText,
 } from '@/modules/chat/lib/history/chat-history-export';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
-import { createBrowserEnvironment } from '../support/browser-environment';
 import { message, OTHER, OWNER, order, PEER, player } from './fixtures';
 
 const labels: HistoryTextLabels = {
@@ -124,42 +125,37 @@ test('selected-player exports use the same exact date, channel, and both-directi
 });
 
 test('exports leave messages, unread markers, drafts, preferences, and sync checkpoints unchanged', async () => {
-  const browser = createBrowserEnvironment();
-  try {
-    const lease = await syncHistoryAccount(OWNER);
-    await setStaffHistoryPermission(OWNER, true);
-    await saveHistory(lease, message());
-    await saveChatWorkspace(lease, {
-      type: 'draft',
-      key: 'public',
-      text: 'Keep draft',
-      at: Date.now(),
-    });
-    await saveHistorySync(
-      lease,
-      'public',
-      [],
-      undefined,
-      { checkpoint: 'A'.repeat(91) },
-      new Set(),
-    );
-    const before = {
+  const lease = await syncHistoryAccount(OWNER);
+  await setStaffHistoryPermission(OWNER, true);
+  await saveHistory(lease, message());
+  await saveChatWorkspace(lease, {
+    type: 'draft',
+    key: 'public',
+    text: 'Keep draft',
+    at: Date.now(),
+  });
+  await saveHistorySync(
+    lease,
+    'public',
+    [],
+    undefined,
+    { checkpoint: 'A'.repeat(91) },
+    new Set(),
+  );
+  const before = {
+    snapshot: await loadHistory(lease),
+    workspace: await loadChatWorkspace(lease),
+    unread: await readUnreadSummary(lease, 'public'),
+  };
+  await exportChatHistory({ ...options(), lease });
+  assert.deepEqual(
+    {
       snapshot: await loadHistory(lease),
       workspace: await loadChatWorkspace(lease),
       unread: await readUnreadSummary(lease, 'public'),
-    };
-    await exportChatHistory({ ...options(), lease });
-    assert.deepEqual(
-      {
-        snapshot: await loadHistory(lease),
-        workspace: await loadChatWorkspace(lease),
-        unread: await readUnreadSummary(lease, 'public'),
-      },
-      before,
-    );
-  } finally {
-    await browser.close();
-  }
+    },
+    before,
+  );
 });
 
 test('plain text keeps Unicode, source, private direction, links, multiline text, and translated activity', async () => {
@@ -199,41 +195,36 @@ test('plain text keeps Unicode, source, private direction, links, multiline text
 
 for (const change of ['abort', 'account', 'cleanup', 'staff']) {
   test(`an export interrupted by ${change} yields no partial file`, async () => {
-    const browser = createBrowserEnvironment();
-    try {
-      const lease = await syncHistoryAccount(OWNER);
-      await setStaffHistoryPermission(OWNER, true);
-      const records = Array.from({ length: 300 }, (_, i) =>
-        message({ id: `record-${i}`, order: order(i + 1) }),
-      );
-      const db = await openChatHistoryDatabase();
-      await new Promise<void>((resolve) => {
-        const tx = db.transaction('messages', 'readwrite');
-        for (const record of records) tx.objectStore('messages').put(storedMessage(OWNER, record));
-        tx.oncomplete = () => resolve();
-      });
-      const controller = new AbortController();
-      let mutation: Promise<unknown> | undefined;
-      const exporting = exportChatHistory({
-        ...options(),
-        lease,
-        signal: controller.signal,
-        onProgress: () => {
-          if (change === 'abort') controller.abort();
-          else if (!mutation)
-            mutation =
-              change === 'account'
-                ? syncHistoryAccount(OTHER)
-                : change === 'staff'
-                  ? setStaffHistoryPermission(OWNER, false)
-                  : clearHistoryThrough(OWNER, { channel: 'all', through: Date.now() });
-        },
-      });
-      await assert.rejects(exporting);
-      await mutation;
-    } finally {
-      await browser.close();
-    }
+    const lease = await syncHistoryAccount(OWNER);
+    await setStaffHistoryPermission(OWNER, true);
+    const records = Array.from({ length: 300 }, (_, i) =>
+      message({ id: `record-${i}`, order: order(i + 1) }),
+    );
+    const db = await openChatHistoryDatabase();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('messages', 'readwrite');
+      for (const record of records) tx.objectStore('messages').put(storedMessage(OWNER, record));
+      tx.oncomplete = () => resolve();
+    });
+    const controller = new AbortController();
+    let mutation: Promise<unknown> | undefined;
+    const exporting = exportChatHistory({
+      ...options(),
+      lease,
+      signal: controller.signal,
+      onProgress: () => {
+        if (change === 'abort') controller.abort();
+        else if (!mutation)
+          mutation =
+            change === 'account'
+              ? syncHistoryAccount(OTHER)
+              : change === 'staff'
+                ? setStaffHistoryPermission(OWNER, false)
+                : clearHistoryThrough(OWNER, { channel: 'all', through: Date.now() });
+      },
+    });
+    await assert.rejects(exporting);
+    await mutation;
   });
 }
 

@@ -1,5 +1,5 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { act } from 'react';
 
@@ -42,7 +42,6 @@ function Probe() {
 
 test('private content requires verified staff and clears on logout, demotion, and account changes', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   let resolvePending: ((value: Response) => void) | undefined;
   let requests = 0;
   const bundle = {
@@ -53,12 +52,12 @@ test('private content requires verified staff and clears on logout, demotion, an
     outlines: {},
     searchIndex: [],
   } satisfies WikiContentBundle;
-  globalThis.fetch = Object.assign(async () => {
+  vi.stubGlobal('fetch', async () => {
     requests++;
     return new Promise<Response>((resolve) => {
       resolvePending = resolve;
     });
-  }, previousFetch);
+  });
   const render = async (state: AuthState) =>
     act(async () => {
       environment.root.render(
@@ -101,7 +100,6 @@ test('private content requires verified staff and clears on logout, demotion, an
     assert.equal(environment.container.textContent, 'public-only');
   } finally {
     await environment.close();
-    globalThis.fetch = previousFetch;
   }
 });
 

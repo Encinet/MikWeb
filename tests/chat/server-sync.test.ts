@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
+
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, test } from 'bun:test';
 import {
   clearHistoryThrough,
   clearRevokedHistory,
@@ -32,7 +34,6 @@ import type { HistorySyncPosition } from '@/modules/chat/model/history/chat-hist
 import { ChatLiveProgress } from '@/modules/chat/model/history/chat-live-progress';
 import { ChatHistoryRunner } from '@/modules/chat/model/history/chat-history-runner';
 import { advanceHistorySync } from '@/modules/chat/model/history/chat-history-sync';
-import { createBrowserEnvironment } from '../support/browser-environment';
 import { message, OWNER, order } from './fixtures';
 
 const token = (value: string) => value.padStart(91, 'a');
@@ -51,12 +52,7 @@ const page = (
 const archived = (id: string, sequence: number) =>
   message({ id, order: order(sequence), expiresAt: Date.now() + 86_400_000 });
 
-let browser: ReturnType<typeof createBrowserEnvironment>;
-beforeEach(() => {
-  browser = createBrowserEnvironment();
-});
 afterEach(async () => {
-  await browser.close();
   await deleteChatHistoryDatabase(() => assert.fail('Leaked history connection'));
 });
 

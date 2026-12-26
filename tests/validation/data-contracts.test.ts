@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { isBuilding } from '@/modules/building/model/building-validation';
 import type { PlayerStatusResponse } from '@/modules/player/lib/player-status-api';
 import { isPlayerStatusResponse, toPlayerStatus } from '@/modules/player/lib/player-status-api';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { buildBuildingSubmissionDetails } from '@/modules/building-submission/lib/building-submission-payload';
 import { createInitialBuildingSubmissionForm } from '@/modules/building-submission/model/building-submission-form';
 import {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import { test, vi } from 'bun:test';
 
 import { Aes256Gcm, CipherSuite, HkdfSha384 } from '@hpke/core';
 import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
@@ -12,8 +12,6 @@ import {
 import { loadChatPqc } from '@/modules/chat/wasm/chat-pqc';
 import { CHAT_PROTOCOL_VERSION, CHAT_TRANSPORT_URL } from '@/shared/config/service-config';
 
-const websocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')!;
-const location = Object.getOwnPropertyDescriptor(globalThis, 'location');
 const origin = 'https://mcmik.top';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -82,8 +80,8 @@ const ticket = encode(new Uint8Array(32).fill(91));
 const admit = async () => ({ ok: true as const, ticket });
 
 async function connect(signer = ml_dsa87.keygen()) {
-  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Socket });
-  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin } });
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('location', { origin });
   const created = Socket.created.promise;
   const transport = new ChatTransport(admit, encode(signer.publicKey));
   const socket = await created;
@@ -137,12 +135,6 @@ async function rejectsFrame(transport: ChatTransport, socket: Socket, frame: str
   assert.deepEqual(socket.writes, []);
   assert.equal(transport.channelBinding, '');
 }
-
-afterEach(() => {
-  Object.defineProperty(globalThis, 'WebSocket', websocket);
-  if (location) Object.defineProperty(globalThis, 'location', location);
-  else Reflect.deleteProperty(globalThis, 'location');
-});
 
 test('authenticates both directions and multiplexes history without the newer Promise or AbortSignal APIs', async () => {
   const peer = await connect();
@@ -290,7 +282,7 @@ test('rejects a correctly sized ML-KEM key with a noncanonical coefficient befor
   await rejectsFrame(peer.transport, peer.socket, peer.hello);
 });
 
-test('each WASM encapsulation consumes fresh browser entropy and clears the shared frame slot', async (t) => {
+test('each WASM encapsulation consumes fresh browser entropy and clears the shared frame slot', async () => {
   const pqc = await loadChatPqc();
   const { publicKey } = await suite.kem.generateKeyPair();
   const encoded = new Uint8Array(await suite.kem.serializePublicKey(publicKey));
@@ -298,7 +290,8 @@ test('each WASM encapsulation consumes fresh browser entropy and clears the shar
   const expected = await Promise.all(seeds.map(ekm => suite.kem.encap({ recipientPublicKey: publicKey, ekm })));
   let draws = 0;
   let slot: Uint8Array | undefined;
-  t.mock.method(crypto, 'getRandomValues', (target: Uint8Array) => {
+  using random = vi.spyOn(crypto, 'getRandomValues').mockImplementation((target: Uint8Array) => {
+    assert.ok(target instanceof Uint8Array);
     slot = target;
     const seed = seeds[draws++];
     if (!seed) throw new Error('entropy unavailable');
@@ -310,6 +303,7 @@ test('each WASM encapsulation consumes fresh browser entropy and clears the shar
     assert.ok(slot?.every(byte => byte === 0));
   }
   assert.throws(() => pqc.encapsulate(encoded), /entropy unavailable/);
+  assert.equal(random.mock.calls.length, seeds.length + 1);
 });
 
 test('rejects a server finished from another connection under the same pin', async () => {
@@ -366,7 +360,7 @@ test('rejects a replayed downstream record', async () => {
 });
 
 test('denied and cancelled admissions open no WebSocket', async () => {
-  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: Socket });
+  vi.stubGlobal('WebSocket', Socket);
   const previous = Socket.instance;
   const pin = encode(ml_dsa87.keygen().publicKey);
   const reason = { ok: false as const, status: 429, error: 'rate_limited', retryAfterMs: 60_000 };

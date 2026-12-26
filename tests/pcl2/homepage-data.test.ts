@@ -1,21 +1,18 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { buildPcl2HomepageXml } from '@/modules/pcl2/lib/pcl2-homepage-xml';
 import { formatPcl2Time } from '@/modules/pcl2/lib/pcl2-time-zone';
+import { loadPcl2HomepageData } from '@/modules/pcl2/server/pcl2-homepage-data';
+
 import en from '../../messages/en.json';
 import zh from '../../messages/zh-CN.json';
 
-const bunTestModule: string = 'bun:test';
-const { mock } = (await import(bunTestModule)) as {
-  mock: { module: (specifier: string, factory: () => unknown) => void };
-};
-mock.module('next-intl/server', () => ({
+await vi.mock('next-intl/server', () => ({
   getMessages: async ({ locale }: { locale: string }) => (locale === 'en' ? en : zh),
 }));
-const { loadPcl2HomepageData } = await import('@/modules/pcl2/server/pcl2-homepage-data');
 
 test('overlapping launcher requests share public reads but use their own origin, language and time zone', async () => {
-  const originalFetch = globalThis.fetch;
   const gate = Promise.withResolvers<void>();
   const paths: string[] = [];
   const buildings = Array.from({ length: 6 }, (_, index) => ({
@@ -29,7 +26,7 @@ test('overlapping launcher requests share public reads but use their own origin,
     buildDate: '2026-11-24',
   }));
   let online = 1;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     const path = url.pathname + url.search;
     paths.push(path);
@@ -39,7 +36,7 @@ test('overlapping launcher requests share public reads but use their own origin,
       return Response.json({ imageBaseUrl: null, buildings, total: 20 });
     }
     return Response.json([]);
-  }, originalFetch);
+  });
   const english = new Request('https://one.example/en/pcl2/version?timezone=UTC');
   const chinese = new Request('https://two.example/zh-CN/pcl2/source?timezone=Asia%2FSingapore');
   try {
@@ -71,7 +68,6 @@ test('overlapping launcher requests share public reads but use their own origin,
     assert.equal(next.onlinePlayers.online, 2);
   } finally {
     gate.resolve();
-    globalThis.fetch = originalFetch;
   }
 });
 

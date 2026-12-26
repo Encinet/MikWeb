@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { act } from 'react';
 import { useBuildingCatalogQuery } from '@/modules/building/model/use-building-catalog-query';
 import { createBrowserEnvironment } from '../support/browser-environment';

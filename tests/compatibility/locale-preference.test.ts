@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
 import { resolveLocalePreference } from '@/shared/i18n/locale-preference';
 import { getLocalePreferenceScript } from '@/shared/i18n/locale-preference-script';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { messageCursor } from '@/modules/chat/model/chat-reading';
 import type { ChatWorkspaceMutation } from '@/modules/chat/model/workspace/chat-workspace';
 import {

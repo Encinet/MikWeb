@@ -1,5 +1,5 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { act } from 'react';
 
@@ -49,18 +49,17 @@ function Probe({
 
 test('loads only requested public resources, ignores stale responses, reuses chapters and retries failures', async () => {
   const environment = createBrowserEnvironment();
-  const originalFetch = globalThis.fetch;
   const pending: {
     url: string;
     signal?: AbortSignal | null;
     resolve: (response: Response) => void;
   }[] = [];
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(init?.credentials, 'omit');
     return new Promise<Response>((resolve) =>
       pending.push({ url: String(input), signal: init?.signal, resolve }),
     );
-  }, originalFetch);
+  });
   const render = (section: string | null, initial = false, search = false, locale = 'en') =>
     act(async () => {
       environment.root.render(
@@ -124,6 +123,5 @@ test('loads only requested public resources, ignores stale responses, reuses cha
     assert.equal(pending.length, 8);
   } finally {
     await environment.close();
-    globalThis.fetch = originalFetch;
   }
 });

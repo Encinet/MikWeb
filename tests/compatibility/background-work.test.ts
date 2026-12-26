@@ -1,7 +1,10 @@
+import { onTestFinished, test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { act } from 'react';
+
 import { scheduleBackgroundWork } from '@/shared/lib/background-work';
+
 import { createBackgroundEnvironment } from '../support/background-environment';
 
 test('background work waits for load, respects network/visibility and resumes without overlapping steps', async () => {
@@ -65,43 +68,25 @@ test('background work waits for load, respects network/visibility and resumes wi
 });
 
 test('background imports use a cancellable timer without idle/network APIs and fail silently', async () => {
-  const env = createBackgroundEnvironment();
-  const timers = new Map<number, () => void>();
-  env.state.ready = 'complete';
-  Object.defineProperty(window, 'requestIdleCallback', { value: undefined });
-  Object.defineProperty(navigator, 'connection', { value: undefined });
-  Object.defineProperty(window, 'setTimeout', {
-    configurable: true,
-    value: (callback: () => void, delay: number) => {
-      assert.equal(delay, 1000);
-      timers.set(1, callback);
-      return 1;
-    },
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
   });
-  Object.defineProperty(window, 'clearTimeout', {
-    configurable: true,
-    value: (id: number) => timers.delete(id),
-  });
-  let calls = 0;
-  const step = async () => {
-    calls++;
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { readyState: 'complete' }));
+  vi.stubGlobal('navigator', { onLine: true });
+  const step = vi.fn(async () => {
     throw new Error('Offline chunk');
-  };
-  const first = scheduleBackgroundWork(step);
-  try {
-    assert.equal(timers.size, 1);
-    first();
-    assert.equal(timers.size, 0);
-    const second = scheduleBackgroundWork(step);
-    await act(async () => {
-      timers.get(1)?.();
-      timers.delete(1);
-    });
-    assert.equal(calls, 1);
-    assert.equal(timers.size, 0);
-    second();
-  } finally {
-    first();
-    await env.close();
-  }
+  });
+  const cancel = scheduleBackgroundWork(step);
+  assert.equal(vi.getTimerCount(), 1);
+  cancel();
+  assert.equal(vi.getTimerCount(), 0);
+  const stop = scheduleBackgroundWork(step);
+  onTestFinished(stop);
+  await vi.advanceTimersByTimeAsync(999);
+  assert.equal(step.mock.calls.length, 0);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.equal(step.mock.calls.length, 1);
+  assert.equal(vi.getTimerCount(), 0);
 });

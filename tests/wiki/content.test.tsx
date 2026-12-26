@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 
 import { NextIntlClientProvider } from 'next-intl';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -62,7 +62,7 @@ test('every MDX document renders with registered components and matching outline
     for (const document of documents) {
       const id = document.section.id;
       const html = renderToStaticMarkup(
-        <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : zh}>
+        <NextIntlClientProvider timeZone="UTC" locale={locale} messages={locale === 'en' ? en : zh}>
           <WikiMdx article={bundle.articles[id]} />
         </NextIntlClientProvider>,
       );

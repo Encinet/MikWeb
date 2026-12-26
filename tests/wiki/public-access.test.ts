@@ -1,18 +1,14 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
+import * as compactIndexRoute from '@/app/api/wiki/search-index/[locale]/compact/route';
+import * as searchIndexRoute from '@/app/api/wiki/search-index/[locale]/route';
+import * as sectionRoute from '@/app/api/wiki/section/[locale]/[id]/route';
 import { searchWikiBlocks } from '@/modules/wiki/lib/wiki-search';
 import type { SearchableWikiBlock, WikiSearchEntry } from '@/modules/wiki/model/wiki-search-types';
 
-const bunTestModule: string = 'bun:test';
-const { mock } = (await import(bunTestModule)) as {
-  mock: { module: (specifier: string, factory: () => unknown) => void };
-};
-mock.module('server-only', () => ({}));
-mock.module('next/cache', () => ({ cacheLife: () => undefined }));
-const sectionRoute = await import('@/app/api/wiki/section/[locale]/[id]/route');
-const searchIndexRoute = await import('@/app/api/wiki/search-index/[locale]/route');
-const compactIndexRoute = await import('@/app/api/wiki/search-index/[locale]/compact/route');
+await vi.mock('server-only', () => ({}));
+await vi.mock('next/cache', () => ({ cacheLife: () => undefined }));
 
 test('public endpoints return only public content regardless of cookies or requested audience', async () => {
   for (const locale of ['en', 'zh-CN']) {

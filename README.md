@@ -4,7 +4,7 @@
 
 ## 本地运行
 
-安装依赖、开发、构建、启动和测试均使用 Bun 1.4.5 或更新版本。
+本地开发、构建、测试和启动服务使用 Bun 1.5.0，版本由 [package.json](./package.json) 的 `packageManager` 指定。Wiki 在服务端用 `Bun.YAML.parse` 读取文章元信息，请用 `bun start` 启动生产服务。
 
 ```bash
 bun install
@@ -36,11 +36,12 @@ bun dev
 | `bun run build` | 生产构建 |
 | `bun run build:chat-wasm` | 使用固定的 Rust 工具链重建聊天 WASM |
 | `bun start` | 运行生产服务 |
-| `bun check` | 类型、翻译和 Wiki 校验 |
+| `bun check` | 运行类型检查、Lint 错误检查、翻译和 Wiki 校验 |
+| `bun lint` | 查看全部 Lint 错误和警告 |
 | `bun fmt <文件>` | 格式化指定文件 |
-| `bun run test` | 使用 `bun test --isolate tests` 按文件隔离运行回归测试 |
+| `bun run test` | 按本机 CPU 核心数自动并行运行回归测试，每个文件独立隔离 |
 
-网站部署在 Vercel，Next.js 构建和非 Edge 函数使用 Bun。Vercel 的 Bun 运行时仍处于 Beta，切换后先在 Preview 验证再部署生产。浏览器支持范围见 [.browserslistrc](./.browserslistrc)。
+网站部署在 Vercel，Next.js 构建和非 Edge 函数使用 Bun。函数运行时版本由 [vercel.json](./vercel.json) 单独指定，升级时先在 Preview 验证。浏览器支持范围见 [.browserslistrc](./.browserslistrc)。
 
 ## 浏览器安全策略
 

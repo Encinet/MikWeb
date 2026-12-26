@@ -1,7 +1,9 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
+
 import type { BuildingImageUrls, LocalizedBuilding } from '@/modules/building/model/building-types';
 import { toHomeBuildingPreview } from '@/modules/home/model/home-building-preview';
 import {
@@ -9,6 +11,7 @@ import {
   HomeBuildingUpdatesRecovery,
 } from '@/modules/home/ui/home-building-updates';
 import { dataApiUrl } from '@/shared/api/data-api-url';
+
 import messages from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
@@ -24,8 +27,14 @@ const building: LocalizedBuilding = {
 };
 
 test('home previews include only fields rendered by the cards', () => {
-  const prefix = `https://images.example/gallery/buildings/${building.id}/${'b'.repeat(64)}` as const;
-  const cover: BuildingImageUrls = { webp: `${prefix}.webp`, jxl: `${prefix}.jxl`, thumbnailWebp: `${prefix}-small.webp`, jxlPreviewBytes: 0 };
+  const prefix =
+    `https://images.example/gallery/buildings/${building.id}/${'b'.repeat(64)}` as const;
+  const cover: BuildingImageUrls = {
+    webp: `${prefix}.webp`,
+    jxl: `${prefix}.jxl`,
+    thumbnailWebp: `${prefix}-small.webp`,
+    jxlPreviewBytes: 0,
+  };
   assert.deepEqual(toHomeBuildingPreview({ ...building, images: [cover] }), {
     id: building.id,
     name: 'Latest build',
@@ -48,13 +57,12 @@ test('home building errors retry only the two newest localized buildings and ren
     configurable: true,
     get: () => 200,
   });
-  const originalFetch = globalThis.fetch;
   const pending: ((response: Response) => void)[] = [];
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(String(input), dataApiUrl('/buildings?locale=en&limit=2'));
     assert.equal(init?.cache, 'reload');
     return new Promise<Response>((resolve) => pending.push(resolve));
-  }, originalFetch);
+  });
   const render = (unavailable: boolean, buildings: LocalizedBuilding[] = []) =>
     act(async () => {
       env.root.render(
@@ -68,8 +76,14 @@ test('home building errors retry only the two newest localized buildings and ren
       );
     });
   try {
-    const prefix = `https://images.example.test/buildings/${building.id}/${'b'.repeat(64)}` as const;
-    const cover: BuildingImageUrls = { webp: `${prefix}.webp`, jxl: `${prefix}.jxl`, thumbnailWebp: `${prefix}-small.webp`, jxlPreviewBytes: 0 };
+    const prefix =
+      `https://images.example.test/buildings/${building.id}/${'b'.repeat(64)}` as const;
+    const cover: BuildingImageUrls = {
+      webp: `${prefix}.webp`,
+      jxl: `${prefix}.jxl`,
+      thumbnailWebp: `${prefix}-small.webp`,
+      jxlPreviewBytes: 0,
+    };
     await render(false, [{ ...building, images: [cover] }]);
     const image = env.container.querySelector('.home-building-preview img');
     assert.equal(image?.getAttribute('src'), cover.thumbnailWebp);
@@ -111,7 +125,6 @@ test('home building errors retry only the two newest localized buildings and ren
     assert.equal(env.container.querySelector('.home-building-preview'), null);
     assert.equal(pending.length, 2);
   } finally {
-    globalThis.fetch = originalFetch;
     if (previousHeight) Object.defineProperty(imagePrototype, 'height', previousHeight);
     else Reflect.deleteProperty(imagePrototype, 'height');
     await env.close();

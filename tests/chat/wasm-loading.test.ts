@@ -1,5 +1,5 @@
+import { onTestFinished, test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { CHAT_SIGNING_KEY_BYTES } from '@/modules/chat/lib/connection/chat-opening';
 import {
@@ -10,12 +10,12 @@ import {
 
 const pin = Buffer.alloc(CHAT_SIGNING_KEY_BYTES).toString('base64url');
 
-test('a required WASM stream must compile before admission and can be retried', async (t) => {
+test('a required WASM stream must compile before admission and can be retried', async () => {
   const fetchAsset = globalThis.fetch;
   const firstResponse = Promise.withResolvers<Response>();
   const requested = Promise.withResolvers<void>();
   let requests = 0;
-  t.mock.method(globalThis, 'fetch', (url: URL, options: RequestInit) => {
+  vi.stubGlobal('fetch', (url: URL, options: RequestInit) => {
     assert.ok(url.pathname.endsWith('/chat-pqc.wasm'));
     assert.equal(options.credentials, 'omit');
     requests++;
@@ -51,10 +51,12 @@ test('a required WASM stream must compile before admission and can be retried', 
   assert.equal(requests, 2);
 });
 
-test('a browser without streaming WebAssembly cannot start a chat transport', (t) => {
+test('a browser without streaming WebAssembly cannot start a chat transport', () => {
   const original = Object.getOwnPropertyDescriptor(WebAssembly, 'instantiateStreaming')!;
   Object.defineProperty(WebAssembly, 'instantiateStreaming', { ...original, value: undefined });
-  t.after(() => Object.defineProperty(WebAssembly, 'instantiateStreaming', original));
+  onTestFinished(() => {
+    Object.defineProperty(WebAssembly, 'instantiateStreaming', original);
+  });
   assert.throws(
     () => new ChatTransport(async () => assert.fail('unexpected admission'), pin),
     UnsupportedChatTransport,

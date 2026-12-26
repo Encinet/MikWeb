@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { onTestFinished, test, vi } from 'bun:test';
 
 import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
@@ -24,11 +24,7 @@ import { loadChatPqc } from '@/modules/chat/wasm/chat-pqc';
 
 import { order, OWNER, PEER } from './fixtures';
 
-async function waitFor(condition: () => boolean) {
-  const until = Date.now() + 3000;
-  while (!condition() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.ok(condition());
-}
+const waitFor = (condition: () => boolean) => vi.waitUntil(condition, { timeout: 3000, interval: 5 });
 
 async function endpoints(alicePublicKey?: string) {
   const pqc = await loadChatPqc();
@@ -81,9 +77,9 @@ async function endpoints(alicePublicKey?: string) {
   };
 }
 
-test('online pair supports simultaneous handshake, authenticated delivery and full rotation at 64 sends and ten minutes', async (t) => {
+test('online pair supports simultaneous handshake, authenticated delivery and full rotation at 64 sends and ten minutes', async () => {
   const fixture = await endpoints();
-  t.after(fixture.close);
+  onTestFinished(fixture.close);
   const {
     pqc,
     signers,
@@ -169,9 +165,9 @@ test('online pair supports simultaneous handshake, authenticated delivery and fu
   assert.deepEqual(fixture.errors, []);
 });
 
-test('the handshake requires the signing key registered for each endpoint', async (t) => {
+test('the handshake requires the signing key registered for each endpoint', async () => {
   const fixture = await endpoints(encode(random(2592)));
-  t.after(fixture.close);
+  onTestFinished(fixture.close);
   const [alice, bob] = fixture.pairs;
   alice.ensure();
   await waitFor(() => fixture.errors.includes('private_peer_authentication_failed'));
@@ -179,9 +175,9 @@ test('the handshake requires the signing key registered for each endpoint', asyn
   assert.equal(bob.ready, false);
 });
 
-test('resuming a suspended decrypt cannot accept an expired epoch', async (t) => {
+test('resuming a suspended decrypt cannot accept an expired epoch', async () => {
   const fixture = await endpoints();
-  t.after(fixture.close);
+  onTestFinished(fixture.close);
   const [a, b] = fixture.pairs;
   a.ensure();
   await waitFor(() => a.ready && b.ready);
@@ -207,12 +203,12 @@ test('resuming a suspended decrypt cannot accept an expired epoch', async (t) =>
   assert.equal(b.ready, false);
 });
 
-test('WASM interoperates with ML-DSA and ML-KEM and rejects retired handles', async (t) => {
+test('WASM interoperates with ML-DSA and ML-KEM and rejects retired handles', async () => {
   const pqc = await loadChatPqc();
   const seed = random(32);
   const signer = pqc.openSigner(seed);
   const reference = ml_dsa87.keygen(seed);
-  t.after(() => {
+  onTestFinished(() => {
     seed.fill(0);
     reference.secretKey.fill(0);
     signer.close();

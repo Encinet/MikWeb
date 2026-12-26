@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test } from 'bun:test';
 import { NextIntlClientProvider } from 'next-intl';
 import { DEFAULT_NOTIFICATION_PREFERENCES } from '@/modules/chat/model/chat-notification-preferences';
 import { act, useState } from 'react';
@@ -21,6 +21,7 @@ import { emptyChatWorkspace } from '@/modules/chat/model/workspace/chat-workspac
 import { ChatSettings } from '@/modules/chat/ui/settings/chat-settings';
 import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
+import { until } from '../support/wait-for-react';
 import { message, OWNER, order, PEER } from './fixtures';
 
 let browser: ReturnType<typeof createBrowserEnvironment>;
@@ -94,14 +95,6 @@ function Harness() {
   );
 }
 
-async function until(check: () => boolean) {
-  for (let attempt = 0; attempt < 100 && !check(); attempt++) {
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  }
-  assert.ok(check(), 'Chat data management did not settle');
-}
 function button(text: string) {
   const result = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (element) => element.textContent === text,

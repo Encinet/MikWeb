@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, test } from 'node:test';
+import { beforeEach, test, vi } from 'bun:test';
 import {
   enableHistory,
   loadChatWorkspace,
@@ -17,15 +17,8 @@ import {
 } from '@/modules/chat/model/workspace/chat-workspace';
 import { OTHER, OWNER, order, PEER } from './fixtures';
 
-const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-before(() => {
-  Object.defineProperty(globalThis, 'window', { value: new EventTarget(), configurable: true });
-});
-after(() => {
-  if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
-  else Reflect.deleteProperty(globalThis, 'window');
-});
 beforeEach(async () => {
+  vi.stubGlobal('window', new EventTarget());
   await syncHistoryAccount(null);
 });
 

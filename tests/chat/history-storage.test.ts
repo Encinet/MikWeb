@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
+
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, test } from 'bun:test';
 import {
   clearHistoryThrough,
   historyAllowsMessage,
@@ -10,7 +12,6 @@ import {
   readHistoryWindow,
   saveChatWorkspace,
   saveHistory,
-  saveHistorySync,
   setStaffHistoryPermission,
   syncHistoryAccount,
 } from '@/modules/chat/lib/history/chat-history';
@@ -24,16 +25,10 @@ import {
   selectHistoryUsage,
 } from '@/modules/chat/lib/history/chat-history-storage';
 import type { ChatMessage } from '@/modules/chat/model/chat-protocol';
-import { createBrowserEnvironment } from '../support/browser-environment';
 import { message, OTHER, OWNER, order, PEER, player } from './fixtures';
 import { initialState, seed, storedData } from './history-database-fixtures';
 
-let browser: ReturnType<typeof createBrowserEnvironment>;
-beforeEach(() => {
-  browser = createBrowserEnvironment();
-});
 afterEach(async () => {
-  await browser.close();
   await deleteChatHistoryDatabase(() => assert.fail('Leaked database'));
 });
 

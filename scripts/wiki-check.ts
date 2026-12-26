@@ -44,71 +44,38 @@ function getWikiComponentHeadings(content: string): string[] {
   return headings;
 }
 
-function validateEnglishHeadings(locale: WikiLocale, documents: WikiSectionDocument[]): void {
-  if (locale !== 'en') return;
-  for (const document of documents) {
-    const headings = [
-      document.section.label,
-      document.section.groupLabel,
-      ...parseWikiMarkdownBlocks(document.section.id, document.content).map(
-        (block) => block.heading,
-      ),
-      ...getWikiComponentHeadings(document.content),
-    ];
-    for (const heading of headings) {
-      const expected = formatEnglishHeading(heading);
-      if (heading !== expected) {
-        throw createWikiCheckError('English Wiki heading must use title case', [
-          `file: ${document.sourcePath}`,
-          `heading: ${heading}`,
-          `expected: ${expected}`,
-        ]);
-      }
-    }
-  }
-}
-
-function validateNoDuplicateTopLevelHeading(
-  locale: WikiLocale,
-  wikiDocuments: WikiSectionDocument[],
-): void {
-  for (const wikiDocument of wikiDocuments) {
-    const markdownBlocks = parseWikiMarkdownBlocks(wikiDocument.section.id, wikiDocument.content);
-    const topLevelHeadingBlocks = markdownBlocks.filter(
-      (markdownBlock) => markdownBlock.level === 1,
-    );
-
-    if (topLevelHeadingBlocks.length <= 1) {
-      continue;
-    }
-
+function validateHeadings(locale: WikiLocale, document: WikiSectionDocument) {
+  const { section, content, sourcePath } = document;
+  const blocks = parseWikiMarkdownBlocks(section.id, content);
+  const location = [`locale: ${locale}`, `section: ${section.id}`, `file: ${sourcePath}`];
+  if (blocks.filter((block) => block.level === 1).length > 1) {
     throw createWikiCheckError(
       'Wiki body must not contain an extra level-1 heading',
-      [
-        `locale: ${locale}`,
-        `section: ${wikiDocument.section.id}`,
-        `file: ${wikiDocument.sourcePath}`,
-      ],
-      'Remove the manual "# ..." heading from the markdown body and keep the title only in front matter.',
+      location,
+      'Keep the title in the front matter and remove the manual level-1 heading.',
     );
   }
-}
-
-function validateSectionStructure(locale: WikiLocale, wikiDocuments: WikiSectionDocument[]): void {
-  for (const wikiDocument of wikiDocuments) {
-    const markdownBlocks = parseWikiMarkdownBlocks(wikiDocument.section.id, wikiDocument.content);
-    const hasSecondLevelHeading = markdownBlocks.some((markdownBlock) => markdownBlock.level === 2);
-
-    if (!hasSecondLevelHeading) {
-      throw createWikiCheckError(
-        'Wiki section must contain at least one level-2 heading',
-        [
-          `locale: ${locale}`,
-          `section: ${wikiDocument.section.id}`,
-          `file: ${wikiDocument.sourcePath}`,
-        ],
-        'Add at least one "##" subsection so the page outline and navigation remain useful.',
-      );
+  if (!blocks.some((block) => block.level === 2)) {
+    throw createWikiCheckError(
+      'Wiki section must contain at least one level-2 heading',
+      location,
+      'Add at least one "##" subsection for the outline and navigation.',
+    );
+  }
+  if (locale !== 'en') return;
+  for (const heading of [
+    section.label,
+    section.groupLabel,
+    ...blocks.map((block) => block.heading),
+    ...getWikiComponentHeadings(content),
+  ]) {
+    const expected = formatEnglishHeading(heading);
+    if (heading !== expected) {
+      throw createWikiCheckError('English Wiki heading must use title case', [
+        `file: ${sourcePath}`,
+        `heading: ${heading}`,
+        `expected: ${expected}`,
+      ]);
     }
   }
 }
@@ -138,134 +105,62 @@ function validateUniqueSectionOrder(
   }
 }
 
-function validateLocaleParity(wikiSectionIdsByLocale: Map<WikiLocale, Set<WikiSectionId>>): void {
-  const locales = Array.from(wikiSectionIdsByLocale.keys());
-  const referenceLocale = locales[0];
-  const referenceWikiSectionIds = wikiSectionIdsByLocale.get(referenceLocale);
-
-  if (!referenceLocale || !referenceWikiSectionIds) return;
-
-  for (const locale of locales.slice(1)) {
-    const currentWikiSectionIds = wikiSectionIdsByLocale.get(locale);
-    if (!currentWikiSectionIds) continue;
-
-    const missingInCurrentLocale = Array.from(referenceWikiSectionIds).filter(
-      (sectionId) => !currentWikiSectionIds.has(sectionId),
-    );
-    const extraInCurrentLocale = Array.from(currentWikiSectionIds).filter(
-      (sectionId) => !referenceWikiSectionIds.has(sectionId),
-    );
-
-    if (missingInCurrentLocale.length === 0 && extraInCurrentLocale.length === 0) {
-      continue;
-    }
-
-    const mismatchLines = [
-      `Wiki locale parity mismatch between "${referenceLocale}" and "${locale}"`,
-      missingInCurrentLocale.length > 0
-        ? `missing in ${locale}: ${missingInCurrentLocale.join(', ')}`
-        : null,
-      extraInCurrentLocale.length > 0
-        ? `missing in ${referenceLocale}: ${extraInCurrentLocale.join(', ')}`
-        : null,
-    ].filter((line): line is string => Boolean(line));
-
-    throw createWikiCheckError(
-      'Wiki locale parity mismatch',
-      mismatchLines,
-      'Ensure each section file exists in both locales with the same filename.',
-    );
-  }
+async function checkLocale(locale: WikiLocale) {
+  const documents = await loadWikiSectionDocuments(locale, 'all');
+  const sections = sortWikiSections(documents.map(({ section }) => section));
+  for (const document of documents) validateHeadings(locale, document);
+  validateUniqueSectionOrder(locale, sections);
+  createWikiContentBundle(locale, documents);
+  return {
+    locale,
+    groups: createWikiSectionGroups(sections).length,
+    documents: new Map(documents.map((document) => [document.section.id, document])),
+  };
 }
 
-function validateCrossLocaleSectionMetadata(
-  wikiDocumentsByLocale: Map<WikiLocale, Map<WikiSectionId, WikiSectionDocument>>,
-): void {
-  const locales = Array.from(wikiDocumentsByLocale.keys());
-  const referenceLocale = locales[0];
-  const referenceDocumentsById = wikiDocumentsByLocale.get(referenceLocale);
+const sharedFields = ['groupId', 'groupOrder', 'order', 'icon', 'access'] as const;
 
-  if (!referenceLocale || !referenceDocumentsById) return;
+async function runWikiCheck() {
+  const locales = await Promise.all(routing.locales.map(checkLocale));
+  for (const { locale, documents, groups } of locales) {
+    console.log(`[wiki:check] ${locale}: ${documents.size} sections across ${groups} groups`);
+  }
 
-  for (const locale of locales.slice(1)) {
-    const currentDocumentsById = wikiDocumentsByLocale.get(locale);
-    if (!currentDocumentsById) continue;
-
-    for (const [sectionId, referenceDocument] of referenceDocumentsById.entries()) {
-      const currentDocument = currentDocumentsById.get(sectionId);
-      if (!currentDocument) continue;
-
-      const referenceSection = referenceDocument.section;
-      const currentSection = currentDocument.section;
-
-      const mismatchedFields = [
-        referenceSection.groupId !== currentSection.groupId
-          ? `group: ${referenceSection.groupId} vs ${currentSection.groupId}`
-          : null,
-        referenceSection.groupOrder !== currentSection.groupOrder
-          ? `groupOrder: ${referenceSection.groupOrder} vs ${currentSection.groupOrder}`
-          : null,
-        referenceSection.order !== currentSection.order
-          ? `order: ${referenceSection.order} vs ${currentSection.order}`
-          : null,
-        referenceSection.icon !== currentSection.icon
-          ? `icon: ${referenceSection.icon} vs ${currentSection.icon}`
-          : null,
-        referenceSection.access !== currentSection.access
-          ? `access: ${referenceSection.access} vs ${currentSection.access}`
-          : null,
-      ].filter((field): field is string => Boolean(field));
-
-      if (mismatchedFields.length === 0) {
-        continue;
-      }
-
+  const [reference, ...translations] = locales;
+  const ids = new Set(reference.documents.keys());
+  for (const { locale, documents } of translations) {
+    const missing = ids.difference(documents);
+    const extra = new Set(documents.keys()).difference(ids);
+    if (missing.size || extra.size) {
+      const details: string[] = [];
+      if (missing.size) details.push(`missing in ${locale}: ${[...missing].join(', ')}`);
+      if (extra.size) details.push(`missing in ${reference.locale}: ${[...extra].join(', ')}`);
+      throw createWikiCheckError(
+        'Wiki locale parity mismatch',
+        details,
+        'Use the same section filenames in all locales.',
+      );
+    }
+    for (const [id, original] of reference.documents) {
+      const current = documents.get(id)!;
+      const mismatches = sharedFields.filter(
+        (field) => original.section[field] !== current.section[field],
+      );
+      if (!mismatches.length) continue;
       throw createWikiCheckError(
         'Cross-locale wiki metadata mismatch',
         [
-          `section: ${sectionId}`,
-          `reference locale: ${referenceLocale}`,
-          `reference file: ${referenceDocument.sourcePath}`,
-          `current locale: ${locale}`,
-          `current file: ${currentDocument.sourcePath}`,
-          ...mismatchedFields,
+          `section: ${id}`,
+          `reference file: ${original.sourcePath}`,
+          `current file: ${current.sourcePath}`,
+          ...mismatches.map(
+            (field) => `${field}: ${original.section[field]} vs ${current.section[field]}`,
+          ),
         ],
-        'Keep group directories, "_group.mdx" access / order, and section "order" / "icon" aligned across locales.',
+        'Keep group directories, access, order and icon aligned across locales.',
       );
     }
   }
-}
-
-async function runWikiCheck(): Promise<void> {
-  const wikiSectionIdsByLocale = new Map<WikiLocale, Set<WikiSectionId>>();
-  const wikiDocumentsByLocale = new Map<WikiLocale, Map<WikiSectionId, WikiSectionDocument>>();
-
-  for (const locale of routing.locales) {
-    const wikiDocuments = await loadWikiSectionDocuments(locale, 'all');
-    const wikiSections = sortWikiSections(
-      wikiDocuments.map((wikiDocument) => wikiDocument.section),
-    );
-    const wikiGroups = createWikiSectionGroups(wikiSections);
-    const wikiSectionIdSet = new Set(wikiSections.map((wikiSection) => wikiSection.id));
-    const wikiDocumentBySectionId = new Map(
-      wikiDocuments.map((wikiDocument) => [wikiDocument.section.id, wikiDocument] as const),
-    );
-
-    validateNoDuplicateTopLevelHeading(locale, wikiDocuments);
-    validateSectionStructure(locale, wikiDocuments);
-    validateUniqueSectionOrder(locale, wikiSections);
-    validateEnglishHeadings(locale, wikiDocuments);
-    createWikiContentBundle(locale, wikiDocuments);
-    wikiSectionIdsByLocale.set(locale, wikiSectionIdSet);
-    wikiDocumentsByLocale.set(locale, wikiDocumentBySectionId);
-
-    console.log(
-      `[wiki:check] ${locale}: ${wikiSections.length} sections across ${wikiGroups.length} groups`,
-    );
-  }
-
-  validateLocaleParity(wikiSectionIdsByLocale);
-  validateCrossLocaleSectionMetadata(wikiDocumentsByLocale);
 }
 
 runWikiCheck().catch((error: unknown) => {

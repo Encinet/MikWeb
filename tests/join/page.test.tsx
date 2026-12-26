@@ -1,21 +1,22 @@
+// @vitest-environment happy-dom
+
+import { onTestFinished, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
+
 import type { JoinPageData } from '@/modules/join/model/join-group';
+import { JoinPage } from '@/modules/join/ui/join-page';
+
 import en from '../../messages/en.json';
 import zh from '../../messages/zh-CN.json';
-import { createBrowserEnvironment } from '../support/browser-environment';
+import { test } from '../support/dom-test';
 import { joinPageData } from './join-fixture';
 
-const bunTestModule: string = 'bun:test';
-const { mock } = (await import(bunTestModule)) as {
-  mock: { module: (specifier: string, factory: () => unknown) => void };
-};
-mock.module('@/modules/join/lib/load-join-captcha', () => ({
+await vi.mock('@/modules/join/lib/load-join-captcha', () => ({
   loadJoinCaptcha: async () => {},
 }));
-const { JoinPage } = await import('@/modules/join/ui/join-page');
 
 function code(value = '123456', milliseconds = 60000) {
   return Response.json({
@@ -25,25 +26,19 @@ function code(value = '123456', milliseconds = 60000) {
   });
 }
 
-async function mount(locale: 'zh-CN' | 'en', data: JoinPageData = joinPageData) {
-  const environment = createBrowserEnvironment();
-  // Only simulate widget events; these tests never solve a real Cap challenge.
-  environment.window.customElements.define(
-    'cap-widget',
-    class extends environment.window.HTMLElement {},
+// Simulate widget events without contacting Cap.
+window.customElements.define('cap-widget', class extends window.HTMLElement {});
+
+function page(locale: 'zh-CN' | 'en', data: JoinPageData = joinPageData) {
+  return (
+    <NextIntlClientProvider
+      locale={locale}
+      messages={locale === 'zh-CN' ? zh : en}
+      timeZone="Asia/Singapore"
+    >
+      <JoinPage {...data} />
+    </NextIntlClientProvider>
   );
-  await act(async () =>
-    environment.root.render(
-      <NextIntlClientProvider
-        locale={locale}
-        messages={locale === 'zh-CN' ? zh : en}
-        timeZone="Asia/Singapore"
-      >
-        <JoinPage {...data} />
-      </NextIntlClientProvider>,
-    ),
-  );
-  return environment;
 }
 
 function button(container: ParentNode, index = 0) {
@@ -53,9 +48,8 @@ function button(container: ParentNode, index = 0) {
 }
 
 async function verify(container: ParentNode, index = 0) {
-  const widget = container
-    .querySelectorAll('.join-group')
-    [index]?.querySelector<HTMLElement>('cap-widget');
+  const group = container.querySelectorAll('.join-group')[index];
+  const widget = group?.querySelector<HTMLElement>('cap-widget');
   assert.ok(widget);
   widget.tabIndex = 0;
   widget.focus();
@@ -69,100 +63,85 @@ async function getCode(container: ParentNode, index = 0) {
   await verify(container, index);
 }
 
-test('selected and button-copied codes preserve all six digits; expiry restores the request action', async () => {
-  const previous = globalThis.fetch;
-  const originalClock = Object.getOwnPropertyDescriptor(performance, 'now');
+test('selected and button-copied codes preserve all six digits; expiry restores the request action', async ({
+  view,
+}) => {
   let now = 1000;
-  Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
-  globalThis.fetch = Object.assign(async () => code('012345'), previous);
-  const env = await mount('zh-CN');
-  let copied = '';
-  Object.defineProperty(env.window.navigator, 'clipboard', {
-    configurable: true,
-    value: {
-      writeText: async (value: string) => {
-        copied = value;
-      },
-    },
-  });
-  try {
-    button(env.container).focus();
-    await getCode(env.container);
-    const output = env.container.querySelector('output');
-    assert.ok(output);
-    const range = document.createRange();
-    range.selectNodeContents(output);
-    assert.equal(range.toString(), '012345', 'manual selection contains no formatting spaces');
-    assert.equal(env.container.querySelectorAll('.join-group-actions a').length, 2);
-    assert.equal(document.activeElement, env.container.querySelector('.copy-button'));
-    assert.equal(button(env.container).textContent, '复制入群码');
-    await act(async () => button(env.container).click());
-    assert.equal(copied, '012345');
-    assert.ok(env.container.querySelector('.join-group-actions a.ui-action-button--primary'));
-    assert.match(
-      env.container.querySelector('.join-message')?.textContent ?? '',
-      /粘贴到 QQ 入群验证/,
-    );
-    now += 31_000;
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    assert.equal(env.container.querySelector('output')?.textContent, '012345');
-    now += 30_000;
-    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    assert.equal(env.container.querySelector('output'), null);
-    assert.equal(button(env.container).textContent, '重新获取');
-    assert.equal(document.activeElement, button(env.container));
-    assert.equal(env.container.querySelectorAll('.join-group-actions a').length, 2);
-    assert.equal(
-      env.container.querySelector('.join-matrix-link')?.getAttribute('href'),
-      joinPageData.matrixUrl,
-    );
-  } finally {
-    await env.close();
-    globalThis.fetch = previous;
-    if (originalClock) Object.defineProperty(performance, 'now', originalClock);
-    else Reflect.deleteProperty(performance, 'now');
-  }
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('fetch', async () => code('012345'));
+  await view.render(page('zh-CN'));
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  button(view.container).focus();
+  await getCode(view.container);
+  const output = view.container.querySelector('output');
+  assert.ok(output);
+  const range = document.createRange();
+  range.selectNodeContents(output);
+  assert.equal(range.toString(), '012345', 'manual selection contains no formatting spaces');
+  assert.equal(view.container.querySelectorAll('.join-group-actions a').length, 2);
+  assert.equal(document.activeElement, view.container.querySelector('.copy-button'));
+  assert.equal(button(view.container).textContent, '复制入群码');
+  await act(async () => button(view.container).click());
+  assert.deepEqual(copy.mock.calls, [['012345']]);
+  assert.ok(view.container.querySelector('.join-group-actions a.ui-action-button--primary'));
+  assert.match(
+    view.container.querySelector('.join-message')?.textContent ?? '',
+    /粘贴到 QQ 入群验证/,
+  );
+  now += 31_000;
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(view.container.querySelector('output')?.textContent, '012345');
+  now += 30_000;
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(view.container.querySelector('output'), null);
+  assert.equal(button(view.container).textContent, '重新获取');
+  assert.equal(document.activeElement, button(view.container));
+  assert.equal(view.container.querySelectorAll('.join-group-actions a').length, 2);
+  assert.equal(
+    view.container.querySelector('.join-matrix-link')?.getAttribute('href'),
+    joinPageData.matrixUrl,
+  );
 });
 
-test('requests wait for Cap and never reuse its consumed token after a stale response', async () => {
-  const previous = globalThis.fetch;
+test('requests wait for Cap and never reuse its consumed token after a stale response', async ({
+  view,
+}) => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   let requests = 0;
-  globalThis.fetch = Object.assign(async (_input: RequestInfo | URL, options?: RequestInit) => {
+  vi.stubGlobal('fetch', async (_input: RequestInfo | URL, options?: RequestInit) => {
     requests++;
     assert.deepEqual(JSON.parse(String(options?.body)), { group: '1', token: 'test-token' });
     return code('123456', 1);
-  }, previous);
-  const env = await mount('zh-CN');
-  try {
-    await act(async () => button(env.container).click());
-    assert.equal(requests, 0);
-    assert.equal(env.container.querySelector('output'), null);
-    assert.equal(env.container.querySelectorAll('cap-widget').length, 1);
-    assert.equal(button(env.container).disabled, true);
-    await verify(env.container);
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
-    assert.equal(env.container.querySelector('output'), null);
-    assert.equal(requests, 1);
-    await act(async () => button(env.container).click());
-    assert.equal(env.container.querySelectorAll('cap-widget').length, 1);
-    assert.equal(requests, 1);
-  } finally {
-    await env.close();
-    globalThis.fetch = previous;
-  }
+  });
+  await view.render(page('zh-CN'));
+  await act(async () => button(view.container).click());
+  assert.equal(requests, 0);
+  assert.equal(view.container.querySelector('output'), null);
+  assert.equal(view.container.querySelectorAll('cap-widget').length, 1);
+  assert.equal(button(view.container).disabled, true);
+  await verify(view.container);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  assert.equal(view.container.querySelector('output'), null);
+  assert.equal(requests, 1);
+  await act(async () => button(view.container).click());
+  assert.equal(view.container.querySelectorAll('cap-widget').length, 1);
+  assert.equal(requests, 1);
 });
 
-test('missing Cap configuration cannot expose an unprotected code request action', async () => {
-  const env = await mount('en', { ...joinPageData, captcha: null });
-  try {
-    await act(async () => button(env.container).click());
-    assert.equal(env.container.querySelector('cap-widget'), null);
-    assert.match(
-      env.container.querySelector('.join-message')?.textContent ?? '',
-      /verification is unavailable/i,
-    );
-    assert.equal(env.container.querySelectorAll('.join-group-actions a').length, 2);
-  } finally {
-    await env.close();
-  }
+test('missing Cap configuration cannot expose an unprotected code request action', async ({
+  view,
+}) => {
+  await view.render(page('en', { ...joinPageData, captcha: null }));
+  await act(async () => button(view.container).click());
+  assert.equal(view.container.querySelector('cap-widget'), null);
+  assert.match(
+    view.container.querySelector('.join-message')?.textContent ?? '',
+    /verification is unavailable/i,
+  );
+  assert.equal(view.container.querySelectorAll('.join-group-actions a').length, 2);
 });

@@ -1,6 +1,7 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
+
 import {
   compressChatRequest,
   decompressChatPacket,
@@ -62,13 +63,8 @@ test('closing cancels decompression before or during stream consumption', async 
 
 test('capability detection falls back when native decompression is unavailable', () => {
   assert.equal(supportsChatDecompression(), true);
-  const original = globalThis.DecompressionStream;
-  try {
-    Reflect.set(globalThis, 'DecompressionStream', undefined);
-    assert.equal(supportsChatDecompression(), false);
-  } finally {
-    globalThis.DecompressionStream = original;
-  }
+  vi.stubGlobal('DecompressionStream', undefined);
+  assert.equal(supportsChatDecompression(), false);
 });
 
 test('uplink selects even a one-byte saving and keeps ties and expansion plain', async () => {

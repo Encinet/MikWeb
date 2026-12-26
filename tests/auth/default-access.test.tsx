@@ -1,5 +1,5 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
@@ -59,14 +59,15 @@ test('newcomers can load their account security response', () => {
     absoluteExpiresAt: '2027-02-03T00:00:00.000Z',
     authMethod: 'minecraft-challenge',
   };
-  assert.ok(isAccountSecurityResponse({ account: profile, session, sessions: [session], passkeys: [] }));
+  assert.ok(
+    isAccountSecurityResponse({ account: profile, session, sessions: [session], passkeys: [] }),
+  );
 });
 
 test('chat session refresh accepts default accounts and keeps the authenticated navigation state', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   let requests = 0;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.equal(input, '/api/auth/me');
     assert.equal(init?.method ?? 'GET', 'GET');
     requests++;
@@ -74,7 +75,7 @@ test('chat session refresh accepts default accounts and keeps the authenticated 
       authenticated: true,
       account,
     });
-  }, previousFetch);
+  });
   try {
     await act(async () => {
       environment.root.render(
@@ -90,17 +91,15 @@ test('chat session refresh accepts default accounts and keeps the authenticated 
     assert.equal(requests, 1);
   } finally {
     await environment.close();
-    globalThis.fetch = previousFetch;
   }
 });
 
 test('chat session refresh rejects an authenticated response without a chat scope', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     assert.equal(input, '/api/auth/me');
     return Response.json({ authenticated: true, account: profile });
-  }, previousFetch);
+  });
   try {
     await act(async () => {
       environment.root.render(
@@ -114,18 +113,16 @@ test('chat session refresh rejects an authenticated response without a chat scop
     assert.equal(output?.dataset.verified, 'false');
   } finally {
     await environment.close();
-    globalThis.fetch = previousFetch;
   }
 });
 
 test('navigating to chat reuses the session verified on the preceding page', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: RequestInfo[] = [];
-  globalThis.fetch = Object.assign(async (input: RequestInfo) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo) => {
     requests.push(input);
     return Response.json({ authenticated: true, account });
-  }, previousFetch);
+  });
   const render = (chat: boolean) =>
     act(async () => {
       environment.root.render(
@@ -147,6 +144,5 @@ test('navigating to chat reuses the session verified on the preceding page', asy
     assert.equal(environment.container.querySelector('output')?.dataset.authenticated, 'true');
   } finally {
     await environment.close();
-    globalThis.fetch = previousFetch;
   }
 });

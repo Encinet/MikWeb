@@ -1,8 +1,11 @@
+import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { Activity, act } from 'react';
+
+import { act, Activity } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+
 import { PageAppearance } from '@/shared/ui/page/page-appearance';
+
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 test('cached pages stop contributing header appearance when Activity hides them and restore it on return', async () => {
@@ -49,13 +52,8 @@ test('cached pages stop contributing header appearance when Activity hides them 
 });
 
 test('server-rendered page appearance is available before hydration', () => {
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Reflect.deleteProperty(globalThis, 'window');
-  try {
-    const markup = renderToStaticMarkup(<PageAppearance appearance="hero" />);
-    assert.match(markup, /data-page-appearance="hero"/);
-    assert.match(markup, /data-page-active=""/);
-  } finally {
-    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
-  }
+  assert.equal(typeof window, 'undefined');
+  const markup = renderToStaticMarkup(<PageAppearance appearance="hero" />);
+  assert.match(markup, /data-page-appearance="hero"/);
+  assert.match(markup, /data-page-active=""/);
 });

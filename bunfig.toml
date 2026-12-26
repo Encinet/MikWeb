@@ -1,5 +1,7 @@
 [test]
-preload = ["./tests/support/setup-dom.ts"]
+restoreMocks = true
+unstubEnvs = true
+unstubGlobals = true
 
 [fmt]
 printWidth = 100

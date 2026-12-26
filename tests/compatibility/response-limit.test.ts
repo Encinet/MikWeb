@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { readLimitedResponse } from '@/shared/lib/read-limited-response';
 
 test('response limits reject declared oversized bodies before reading them', async () => {

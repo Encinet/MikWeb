@@ -1,11 +1,11 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { JoinCodeRequestError, requestJoinCode } from '@/modules/join/lib/request-join-code';
 import { isJoinCode } from '@/modules/join/model/join-code';
 
 test('join request timeouts cover body consumption and provide a recoverable error', async () => {
-  const previous = globalThis.fetch;
-  globalThis.fetch = Object.assign(async (_url: RequestInfo | URL, options?: RequestInit) => {
+  vi.stubGlobal('fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
     const signal = options?.signal;
     return {
       ok: true,
@@ -14,61 +14,44 @@ test('join request timeouts cover body consumption and provide a recoverable err
           signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
         }),
     } as Response;
-  }, previous);
-  try {
-    await assert.rejects(
-      requestJoinCode('1', 'test-token', {
-        signal: new AbortController().signal,
-        timeoutMs: 10,
-      }),
-      (error) => error instanceof JoinCodeRequestError && error.code === 'request_timeout',
-    );
-  } finally {
-    globalThis.fetch = previous;
-  }
+  });
+  await assert.rejects(
+    requestJoinCode('1', 'test-token', {
+      signal: new AbortController().signal,
+      timeoutMs: 10,
+    }),
+    (error) => error instanceof JoinCodeRequestError && error.code === 'request_timeout',
+  );
 });
 
 test('a consumed Cap token is never retried automatically, even after a network failure', async () => {
-  const previous = globalThis.fetch;
   let requests = 0;
-  globalThis.fetch = Object.assign(async () => {
+  vi.stubGlobal('fetch', async () => {
     requests++;
     return Response.json({ error: 'captcha_failed' }, { status: 403 });
-  }, previous);
-  try {
-    await assert.rejects(
-      requestJoinCode('1', 'test-token', { signal: new AbortController().signal }),
-      (error) => error instanceof JoinCodeRequestError && error.code === 'captcha_failed',
-    );
-    assert.equal(requests, 1);
-  } finally {
-    globalThis.fetch = previous;
-  }
+  });
+  await assert.rejects(
+    requestJoinCode('1', 'test-token', { signal: new AbortController().signal }),
+    (error) => error instanceof JoinCodeRequestError && error.code === 'captcha_failed',
+  );
+  assert.equal(requests, 1);
 });
 
 test('request time is conservatively subtracted from the QQ acceptance lifetime', async () => {
-  const previous = globalThis.fetch;
-  const originalClock = Object.getOwnPropertyDescriptor(performance, 'now');
   let now = 1000;
-  Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
-  globalThis.fetch = Object.assign(async () => {
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('fetch', async () => {
     now += 500;
     return Response.json({
       code: '123456',
       serverTime: 30000,
       expiresAt: 90000,
     });
-  }, previous);
-  try {
-    const result = await requestJoinCode('1', 'test-token', {
-      signal: new AbortController().signal,
-    });
-    assert.equal(result.deadline - now, 59500);
-  } finally {
-    globalThis.fetch = previous;
-    if (originalClock) Object.defineProperty(performance, 'now', originalClock);
-    else Reflect.deleteProperty(performance, 'now');
-  }
+  });
+  const result = await requestJoinCode('1', 'test-token', {
+    signal: new AbortController().signal,
+  });
+  assert.equal(result.deadline - now, 59500);
 });
 
 test('a response cannot extend a code beyond the two steps accepted by QQ', () => {
@@ -77,29 +60,19 @@ test('a response cannot extend a code beyond the two steps accepted by QQ', () =
 });
 
 test('device sleep during a request cannot preserve an expired code when the monotonic clock pauses', async () => {
-  const previous = globalThis.fetch;
-  const previousNow = Date.now;
-  const originalClock = Object.getOwnPropertyDescriptor(performance, 'now');
   let wallTime = 1_000_000;
-  Date.now = () => wallTime;
-  Object.defineProperty(performance, 'now', { configurable: true, value: () => 1000 });
-  globalThis.fetch = Object.assign(async () => {
+  vi.spyOn(Date, 'now').mockImplementation(() => wallTime);
+  vi.spyOn(performance, 'now').mockReturnValue(1000);
+  vi.stubGlobal('fetch', async () => {
     wallTime += 60_000;
     return Response.json({
       code: '123456',
       serverTime: 30000,
       expiresAt: 60000,
     });
-  }, previous);
-  try {
-    await assert.rejects(
-      requestJoinCode('1', 'test-token', { signal: new AbortController().signal }),
-      (error) => error instanceof JoinCodeRequestError && error.code === 'code_expired',
-    );
-  } finally {
-    globalThis.fetch = previous;
-    Date.now = previousNow;
-    if (originalClock) Object.defineProperty(performance, 'now', originalClock);
-    else Reflect.deleteProperty(performance, 'now');
-  }
+  });
+  await assert.rejects(
+    requestJoinCode('1', 'test-token', { signal: new AbortController().signal }),
+    (error) => error instanceof JoinCodeRequestError && error.code === 'code_expired',
+  );
 });

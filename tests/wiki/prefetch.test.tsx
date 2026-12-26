@@ -1,5 +1,5 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { act } from 'react';
 
@@ -32,14 +32,14 @@ function Probe({
 
 test('prefetch is serial, shares clicked chapters, yields to search and keeps speculative failures out of the UI', async () => {
   const env = createBackgroundEnvironment();
-  const originalFetch = globalThis.fetch;
   const requests: {
     url: string;
     signal?: AbortSignal | null;
     priority?: RequestPriority;
     resolve: (response: Response) => void;
   }[] = [];
-  globalThis.fetch = Object.assign(
+  vi.stubGlobal(
+    'fetch',
     async (url: RequestInfo | URL, init?: RequestInit) =>
       new Promise<Response>((resolve, reject) => {
         requests.push({
@@ -50,7 +50,6 @@ test('prefetch is serial, shares clicked chapters, yields to search and keeps sp
         });
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
       }),
-    originalFetch,
   );
   const render = (section?: string, search = false) =>
     act(async () => {
@@ -108,21 +107,19 @@ test('prefetch is serial, shares clicked chapters, yields to search and keeps sp
     assert.equal(env.container.textContent, 'rules-body');
   } finally {
     await env.close();
-    globalThis.fetch = originalFetch;
   }
 });
 
 test('hiding the Wiki aborts prefetch; restoring visibility retries it and unmount cancels pending work', async () => {
   const env = createBackgroundEnvironment();
-  const originalFetch = globalThis.fetch;
   const requests: { url: string; signal?: AbortSignal | null }[] = [];
-  globalThis.fetch = Object.assign(
+  vi.stubGlobal(
+    'fetch',
     async (url: RequestInfo | URL, init?: RequestInit) =>
       new Promise<Response>((_, reject) => {
         requests.push({ url: String(url), signal: init?.signal });
         init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
       }),
-    originalFetch,
   );
   try {
     env.state.ready = 'complete';
@@ -147,6 +144,5 @@ test('hiding the Wiki aborts prefetch; restoring visibility retries it and unmou
     assert.equal(env.idle.size, 0);
   } finally {
     await env.close();
-    globalThis.fetch = originalFetch;
   }
 });

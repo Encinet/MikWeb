@@ -1,13 +1,16 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { NextIntlClientProvider } from 'next-intl';
-import { Activity, act, type ComponentProps } from 'react';
+import { act, Activity, type ComponentProps } from 'react';
+
 import { isLocalizedBuildingCatalogResponse } from '@/modules/building/model/building-api';
 import { BuildingsProvider } from '@/modules/building/model/buildings-provider';
 import { useBuildings } from '@/modules/building/model/use-buildings';
 import { dataApiUrl } from '@/shared/api/data-api-url';
 import { clearFetchValidatedJsonBrowserCache } from '@/shared/api/fetch-validated-json';
 import type { AppLocale } from '@/shared/i18n/routing';
+
 import { createBrowserEnvironment } from '../support/browser-environment';
 
 function Consumer({ onState }: { onState: (state: ReturnType<typeof useBuildings>) => void }) {
@@ -36,8 +39,18 @@ const building = {
   builders: [{ name: 'Builder', uuid: '00000000-0000-4000-8000-000000000001', weight: 1 }],
   buildType: 'original',
   images: [
-    { webp: 'b'.repeat(64), jxl: 'd'.repeat(64), thumbnailWebp: 'f'.repeat(64), jxlPreviewBytes: 0 },
-    { webp: 'c'.repeat(64), jxl: 'e'.repeat(64), thumbnailWebp: 'a'.repeat(64), jxlPreviewBytes: 100 },
+    {
+      webp: 'b'.repeat(64),
+      jxl: 'd'.repeat(64),
+      thumbnailWebp: 'f'.repeat(64),
+      jxlPreviewBytes: 0,
+    },
+    {
+      webp: 'c'.repeat(64),
+      jxl: 'e'.repeat(64),
+      thumbnailWebp: 'a'.repeat(64),
+      jxlPreviewBytes: 100,
+    },
   ],
   buildDate: '2026-11-10',
   tags: ['Tower'],
@@ -48,7 +61,6 @@ test('the archive reuses its server catalog and can retry a client load', async 
   const serverCatalog = { imageBaseUrl, buildings: [building] };
   assert.ok(isLocalizedBuildingCatalogResponse(serverCatalog));
   const env = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: [string, RequestCache | undefined][] = [];
   let latest: ReturnType<typeof useBuildings> | undefined;
   const current = () => {
@@ -68,12 +80,12 @@ test('the archive reuses its server catalog and can retry a client load', async 
       );
     });
   clearFetchValidatedJsonBrowserCache();
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push([String(input), init?.cache]);
     return requests.length === 1
       ? Response.json({}, { status: 503 })
       : Response.json(serverCatalog);
-  }, previousFetch);
+  });
   try {
     await mount(serverCatalog);
     assert.equal(current().isLoading, false);
@@ -110,14 +122,12 @@ test('the archive reuses its server catalog and can retry a client load', async 
     assert.deepEqual(current().buildings[0].images, expectedImages);
   } finally {
     await env.close();
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
   }
 });
 
 test('switching languages isolates pending requests and cached catalogs', async () => {
   const env = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: string[] = [];
   const pending: ((response: Response) => void)[] = [];
   let state: ReturnType<typeof useBuildings> | undefined;
@@ -129,19 +139,26 @@ test('switching languages isolates pending requests and cached catalogs', async 
     act(async () =>
       env.root.render(
         <TestBuildingsProvider locale={locale}>
-          <Consumer onState={(value) => { state = value; }} />
+          <Consumer
+            onState={(value) => {
+              state = value;
+            }}
+          />
         </TestBuildingsProvider>,
       ),
     );
-  globalThis.fetch = Object.assign((input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     requests.push(String(input));
     return new Promise<Response>((resolve) => pending.push(resolve));
-  }, previousFetch);
+  });
   clearFetchValidatedJsonBrowserCache();
   try {
     await render('en');
     await render('zh-CN');
-    assert.deepEqual(requests, [dataApiUrl('/buildings?locale=en'), dataApiUrl('/buildings?locale=zh-CN')]);
+    assert.deepEqual(requests, [
+      dataApiUrl('/buildings?locale=en'),
+      dataApiUrl('/buildings?locale=zh-CN'),
+    ]);
     await act(async () => pending[0](Response.json({ imageBaseUrl, buildings: [building] })));
     assert.equal(current().isLoading, true);
     assert.deepEqual(current().buildings, []);
@@ -156,14 +173,12 @@ test('switching languages isolates pending requests and cached catalogs', async 
     assert.equal(requests.length, 2);
   } finally {
     await env.close();
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
   }
 });
 
 test('the archive can resume an interrupted catalog load when shown again', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: ((response: Response) => void)[] = [];
   let state: ReturnType<typeof useBuildings> | undefined;
   const current = () => {
@@ -184,8 +199,7 @@ test('the archive can resume an interrupted catalog load when shown again', asyn
         </Activity>,
       ),
     );
-  globalThis.fetch = (() =>
-    new Promise<Response>((resolve) => requests.push(resolve))) as typeof fetch;
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => requests.push(resolve)));
   clearFetchValidatedJsonBrowserCache();
   try {
     await render('visible');
@@ -202,7 +216,6 @@ test('the archive can resume an interrupted catalog load when shown again', asyn
     await act(async () => current().fetchBuildings());
     assert.equal(requests.length, 2);
   } finally {
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
     await environment.close();
   }
@@ -210,15 +223,13 @@ test('the archive can resume an interrupted catalog load when shown again', asyn
 
 test('late responses from an older retry cannot overwrite a newer retry', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: ((response: Response) => void)[] = [];
   let state: ReturnType<typeof useBuildings> | undefined;
   const current = () => {
     assert.ok(state);
     return state;
   };
-  globalThis.fetch = (() =>
-    new Promise<Response>((resolve) => requests.push(resolve))) as typeof fetch;
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => requests.push(resolve)));
   clearFetchValidatedJsonBrowserCache();
   try {
     await act(async () =>
@@ -256,7 +267,6 @@ test('late responses from an older retry cannot overwrite a newer retry', async 
     });
     assert.equal(current().error, null, 'older failure cannot replace the successful refresh');
   } finally {
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
     await environment.close();
   }

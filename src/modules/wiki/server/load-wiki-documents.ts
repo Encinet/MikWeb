@@ -2,8 +2,6 @@ import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { z } from '@/shared/lib/zod';
-
 import type {
   WikiAccess,
   WikiSectionDocument,
@@ -11,6 +9,7 @@ import type {
   WikiSectionIcon,
   WikiSectionId,
 } from '@/modules/wiki/model/wiki-section-types';
+import { z } from '@/shared/lib/zod';
 
 const SUPPORTED_WIKI_SECTION_ICONS = [
   'Home',
@@ -37,8 +36,8 @@ const wikiGroupFrontMatterSchema = z.strictObject({
 const wikiSectionFrontMatterSchema = z.strictObject({
   title: z.string().trim().min(1),
   description: z.string().trim().min(1),
-  order: z.number().int().nonnegative(),
-  icon: z.enum(SUPPORTED_WIKI_SECTION_ICONS),
+  order: z.number().int().nonnegative().optional(),
+  icon: z.enum(SUPPORTED_WIKI_SECTION_ICONS).default(DEFAULT_WIKI_SECTION_ICON),
 });
 
 interface WikiGroupMetadata {
@@ -75,69 +74,19 @@ async function readDirectoryEntriesSorted(directoryPath: string): Promise<Dirent
   return directoryEntries.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function parseFrontMatterScalar(rawValue: string): string | number {
-  const trimmedValue = rawValue.trim();
+function parseWikiFrontMatterBlock(rawSource: string, sourcePath: string) {
+  const source = rawSource.replace(/\r\n?/g, '\n');
+  const header = /^\uFEFF?---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(source);
+  if (!header)
+    throw new WikiContentValidationError(`Missing or unclosed front matter in ${sourcePath}`);
 
-  if (
-    (trimmedValue.startsWith('"') && trimmedValue.endsWith('"')) ||
-    (trimmedValue.startsWith("'") && trimmedValue.endsWith("'"))
-  ) {
-    return trimmedValue.slice(1, -1);
+  try {
+    return { attributes: Bun.YAML.parse(header[1]), body: source.slice(header[0].length).trim() };
+  } catch (error) {
+    throw new WikiContentValidationError(
+      `Invalid YAML front matter in ${sourcePath}\n${String(error)}`,
+    );
   }
-
-  if (/^-?\d+$/.test(trimmedValue)) {
-    return Number(trimmedValue);
-  }
-
-  return trimmedValue;
-}
-
-function parseWikiFrontMatterBlock(rawSource: string): {
-  attributes: Record<string, string | number>;
-  body: string;
-} {
-  const normalizedSource = rawSource.replace(/\r\n?/g, '\n');
-  const sourceLines = normalizedSource.split('\n');
-
-  if (sourceLines[0]?.trim() !== '---') {
-    return {
-      attributes: {},
-      body: normalizedSource.trim(),
-    };
-  }
-
-  let closingDelimiterIndex = -1;
-
-  for (let lineIndex = 1; lineIndex < sourceLines.length; lineIndex++) {
-    if (sourceLines[lineIndex].trim() === '---') {
-      closingDelimiterIndex = lineIndex;
-      break;
-    }
-  }
-
-  if (closingDelimiterIndex === -1) {
-    return {
-      attributes: {},
-      body: normalizedSource.trim(),
-    };
-  }
-
-  const frontMatterAttributes: Record<string, string | number> = {};
-
-  for (const line of sourceLines.slice(1, closingDelimiterIndex)) {
-    const trimmedLine = line.trim();
-    if (!trimmedLine) continue;
-
-    const attributeMatch = trimmedLine.match(/^([A-Za-z][\w-]*):\s*(.*)$/);
-    if (!attributeMatch) continue;
-
-    frontMatterAttributes[attributeMatch[1]] = parseFrontMatterScalar(attributeMatch[2] ?? '');
-  }
-
-  return {
-    attributes: frontMatterAttributes,
-    body: sourceLines.slice(closingDelimiterIndex + 1).join('\n').trim(),
-  };
 }
 
 function formatFrontMatterValidationError(
@@ -174,26 +123,17 @@ function parseWikiGroupMetadata({
     );
   }
 
-  const { attributes } = parseWikiFrontMatterBlock(rawSource);
-  const parsedWikiGroupFrontMatterResult = wikiGroupFrontMatterSchema.safeParse({
-    label: attributes.label,
-    order: attributes.order,
-    access: attributes.access,
-  });
-
-  if (!parsedWikiGroupFrontMatterResult.success) {
-    throw formatFrontMatterValidationError(
-      sourcePath,
-      parsedWikiGroupFrontMatterResult.error,
-      'wiki group',
-    );
+  const { attributes } = parseWikiFrontMatterBlock(rawSource, sourcePath);
+  const parsed = wikiGroupFrontMatterSchema.safeParse(attributes);
+  if (!parsed.success) {
+    throw formatFrontMatterValidationError(sourcePath, parsed.error, 'wiki group');
   }
 
   return {
     groupId: wikiGroupId,
-    groupLabel: parsedWikiGroupFrontMatterResult.data.label,
-    groupOrder: parsedWikiGroupFrontMatterResult.data.order,
-    access: parsedWikiGroupFrontMatterResult.data.access,
+    groupLabel: parsed.data.label,
+    groupOrder: parsed.data.order,
+    access: parsed.data.access,
   };
 }
 
@@ -335,14 +275,8 @@ function parseWikiSectionDocument({
   sourceOrder,
   sourcePath,
 }: WikiSectionSource & { rawSource: string }): WikiSectionDocument {
-  const { attributes, body } = parseWikiFrontMatterBlock(rawSource);
-  const parsed = wikiSectionFrontMatterSchema.safeParse({
-    title: attributes.title,
-    description: attributes.description,
-    order: attributes.order ?? (sourceOrder + 1) * DEFAULT_WIKI_ORDER_STEP,
-    icon: attributes.icon ?? DEFAULT_WIKI_SECTION_ICON,
-  });
-
+  const { attributes, body } = parseWikiFrontMatterBlock(rawSource, sourcePath);
+  const parsed = wikiSectionFrontMatterSchema.safeParse(attributes);
   if (!parsed.success) {
     throw formatFrontMatterValidationError(sourcePath, parsed.error, 'wiki section');
   }
@@ -358,7 +292,7 @@ function parseWikiSectionDocument({
       groupId: groupMetadata.groupId,
       groupLabel: groupMetadata.groupLabel,
       groupOrder: groupMetadata.groupOrder,
-      order,
+      order: order ?? (sourceOrder + 1) * DEFAULT_WIKI_ORDER_STEP,
       access: groupMetadata.access,
     },
     content: body ? `# ${title}\n\n${body}` : `# ${title}`,

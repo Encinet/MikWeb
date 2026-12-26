@@ -1,8 +1,10 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
 import sharp from 'sharp';
+
 import { AuthStateContext } from '@/modules/auth/model/auth-state-context';
 import type { AuthAccount } from '@/modules/auth/model/auth-types';
 import {
@@ -14,6 +16,7 @@ import type { BuildingSubmissionImageDraft } from '@/modules/building-submission
 import type { BuildingSubmissionSummary } from '@/modules/building-submission/model/building-submission-types';
 import { useBuildingSubmissionForm } from '@/modules/building-submission/model/use-building-submission-form';
 import { clearFetchValidatedJsonBrowserCache } from '@/shared/api/fetch-validated-json';
+
 import messages from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
 
@@ -44,15 +47,19 @@ test('reselecting identical bytes reuses the prepared file and uploads within it
     new AbortController().signal,
     prepared,
   );
-  const previousFetch = globalThis.fetch;
   let requests = 0;
-  globalThis.fetch = (async () => {
+  vi.stubGlobal('fetch', async () => {
     requests++;
     return Response.json({
-      image: { webp: 'a'.repeat(64), jxl: 'b'.repeat(64), thumbnailWebp: 'c'.repeat(64), jxlPreviewBytes: 0 },
+      image: {
+        webp: 'a'.repeat(64),
+        jxl: 'b'.repeat(64),
+        thumbnailWebp: 'c'.repeat(64),
+        jxlPreviewBytes: 0,
+      },
       expiresAt: Date.now() + 60_000,
     });
-  }) as typeof fetch;
+  });
   try {
     assert.equal(draft.files, prepared[1].files);
     assert.notEqual(draft.preview.webp, prepared[1].preview.webp);
@@ -72,7 +79,6 @@ test('reselecting identical bytes reuses the prepared file and uploads within it
     assert.equal(requests, 3);
   } finally {
     releaseBuildingImagePreview(draft);
-    globalThis.fetch = previousFetch;
   }
 });
 const submission: BuildingSubmissionSummary = {
@@ -118,8 +124,9 @@ function renderForm(
 for (const role of ['member', 'moderator', 'custodian'] as const) {
   test(`${role} submission only allows staff to remove themselves`, async () => {
     const environment = createBrowserEnvironment();
-    const previousFetch = globalThis.fetch;
-    globalThis.fetch = (async () => Response.json({ playerUuid: account.playerUuid, submissions: [] })) as typeof fetch;
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ playerUuid: account.playerUuid, submissions: [] }),
+    );
     const currentAccount = { ...account, role };
     let state: ReturnType<typeof useBuildingSubmissionForm> | undefined;
     const current = () => {
@@ -150,7 +157,6 @@ for (const role of ['member', 'moderator', 'custodian'] as const) {
       assert.equal(current().builders[0].uuid, account.playerUuid);
       assert.equal(current().builders[0].locked, role === 'member');
     } finally {
-      globalThis.fetch = previousFetch;
       clearFetchValidatedJsonBrowserCache();
       await environment.close();
     }
@@ -159,10 +165,8 @@ for (const role of ['member', 'moderator', 'custodian'] as const) {
 
 test('submission history keeps the newest refresh when older same-account requests finish later', async () => {
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
   const requests: ((response: Response) => void)[] = [];
-  globalThis.fetch = (() =>
-    new Promise<Response>((resolve) => requests.push(resolve))) as typeof fetch;
+  vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => requests.push(resolve)));
   let state: ReturnType<typeof useBuildingSubmissionForm> | undefined;
   const current = () => {
     assert.ok(state);
@@ -191,7 +195,6 @@ test('submission history keeps the newest refresh when older same-account reques
     );
     assert.equal(current().isLoadingSubmissions, false);
   } finally {
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
     await environment.close();
   }
@@ -207,8 +210,6 @@ test('reset during image preparation cancels the old batch and preserves the nex
   const selection = (...files: File[]): FileList =>
     Object.assign(files, { item: (index: number) => files[index] ?? null });
   const environment = createBrowserEnvironment();
-  const previousFetch = globalThis.fetch;
-  const previousWorker = globalThis.Worker;
   const canvas = environment.window.HTMLCanvasElement.prototype;
   const originalContext = canvas.getContext;
   canvas.getContext = function () {
@@ -221,26 +222,28 @@ test('reset during image preparation cancels the old batch and preserves the nex
   class EncoderWorker extends EventTarget {
     postMessage() {
       const event = new environment.window.MessageEvent('message', {
-        data: { webp: new Uint8Array([1]).buffer, jxl: new Uint8Array([2]).buffer, thumbnailWebp: new Uint8Array([3]).buffer },
+        data: {
+          webp: new Uint8Array([1]).buffer,
+          jxl: new Uint8Array([2]).buffer,
+          thumbnailWebp: new Uint8Array([3]).buffer,
+        },
       });
       queueMicrotask(() => this.dispatchEvent(event as unknown as Event));
     }
     terminate() {}
   }
-  globalThis.Worker = EncoderWorker as unknown as typeof Worker;
-  const previousDecode = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
+  vi.stubGlobal('Worker', EncoderWorker);
   const decodes: ReturnType<typeof Promise.withResolvers<ImageBitmap>>[] = [];
   let closed = 0;
   const bitmap = { width: 960, height: 540, close: () => closed++ } as ImageBitmap;
-  Object.defineProperty(globalThis, 'createImageBitmap', {
-    configurable: true,
-    value: () => {
-      const decode = Promise.withResolvers<ImageBitmap>();
-      decodes.push(decode);
-      return decode.promise;
-    },
+  vi.stubGlobal('createImageBitmap', () => {
+    const decode = Promise.withResolvers<ImageBitmap>();
+    decodes.push(decode);
+    return decode.promise;
   });
-  globalThis.fetch = (async () => Response.json({ playerUuid: account.playerUuid, submissions: [] })) as typeof fetch;
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ playerUuid: account.playerUuid, submissions: [] }),
+  );
   let state!: ReturnType<typeof useBuildingSubmissionForm>;
   try {
     await renderForm(environment, account, (value) => (state = value));
@@ -276,11 +279,7 @@ test('reset during image preparation cancels the old batch and preserves the nex
     assert.equal(state.draftImages[0].files.jxl.type, 'image/jxl');
     assert.equal(closed, 2);
   } finally {
-    globalThis.Worker = previousWorker;
     canvas.getContext = originalContext;
-    if (previousDecode) Object.defineProperty(globalThis, 'createImageBitmap', previousDecode);
-    else Reflect.deleteProperty(globalThis, 'createImageBitmap');
-    globalThis.fetch = previousFetch;
     clearFetchValidatedJsonBrowserCache();
     await environment.close();
   }

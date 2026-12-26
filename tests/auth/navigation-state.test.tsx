@@ -1,5 +1,5 @@
+import { test, vi } from 'bun:test';
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 import { NextIntlClientProvider } from 'next-intl';
@@ -29,14 +29,6 @@ const account: AuthAccount = {
 const signedIn = () => Response.json({ authenticated: true, account });
 const signedOut = () => Response.json({ authenticated: false });
 
-function deferredResponse() {
-  let resolve!: (response: Response) => void;
-  const promise = new Promise<Response>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function SessionProbe({ onState }: { onState: (state: AuthState) => void }) {
   onState(useAuth());
   return <SiteHeaderAccount />;
@@ -44,7 +36,6 @@ function SessionProbe({ onState }: { onState: (state: AuthState) => void }) {
 
 function createSessionEnvironment() {
   const environment = createBrowserEnvironment();
-  const originalFetch = globalThis.fetch;
   let state: AuthState;
   return {
     ...environment,
@@ -57,7 +48,7 @@ function createSessionEnvironment() {
       });
     },
     mockFetch(fetcher: (input: RequestInfo | URL) => Promise<Response>) {
-      globalThis.fetch = Object.assign(fetcher, originalFetch);
+      vi.stubGlobal('fetch', fetcher);
     },
     async mount() {
       await act(async () =>
@@ -73,10 +64,6 @@ function createSessionEnvironment() {
           </NextIntlClientProvider>,
         ),
       );
-    },
-    async close() {
-      await environment.close();
-      globalThis.fetch = originalFetch;
     },
   };
 }
@@ -135,7 +122,7 @@ test('blocked browser storage keeps navigation usable and does not break verific
 
 test('a navigation hint leaves identity unverified and the account entry mounted throughout refresh', async () => {
   const env = createSessionEnvironment();
-  let response = deferredResponse();
+  let response = Promise.withResolvers<Response>();
   env.mockFetch(async () => response.promise);
   try {
     rememberAuthNavigation(true);
@@ -153,7 +140,7 @@ test('a navigation hint leaves identity unverified and the account entry mounted
     assert.equal(env.state().verified, true);
     assert.equal(env.container.querySelector('[data-auth-audience="signed-in"]'), entry);
 
-    response = deferredResponse();
+    response = Promise.withResolvers<Response>();
     let refresh!: Promise<AuthAccount | null>;
     await act(async () => {
       refresh = env
@@ -188,7 +175,7 @@ test('successful logout clears the hint and ignores an older in-flight verificat
   env.mockFetch(async () => signedIn());
   try {
     await env.mount();
-    const response = deferredResponse();
+    const response = Promise.withResolvers<Response>();
     env.mockFetch(async (input) =>
       input === '/api/auth/me' ? response.promise : new Response(null, { status: 204 }),
     );
@@ -215,7 +202,7 @@ test('cross-tab account changes revoke verified identity immediately and restore
   env.mockFetch(async () => signedIn());
   try {
     await env.mount();
-    const response = deferredResponse();
+    const response = Promise.withResolvers<Response>();
     env.mockFetch(async () => response.promise);
     env.window.localStorage.removeItem('mik-auth-navigation');
     await act(async () => {
@@ -237,7 +224,7 @@ test('cross-tab account changes revoke verified identity immediately and restore
 
 test('new authentication wins over an earlier page-load verification', async () => {
   const env = createSessionEnvironment();
-  const response = deferredResponse();
+  const response = Promise.withResolvers<Response>();
   env.mockFetch(async () => response.promise);
   try {
     await env.mount();

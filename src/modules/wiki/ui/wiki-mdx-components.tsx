@@ -165,9 +165,8 @@ function Tabs({ defaultValue, children }: { defaultValue: string; children?: Rea
               if (next === null) return;
               event.preventDefault();
               setSelected(tabs[next].props.value);
-              event.currentTarget.parentElement
-                ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-                [next]?.focus();
+              const tabList = event.currentTarget.parentElement;
+              tabList?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
             }}
           >
             {props.title}

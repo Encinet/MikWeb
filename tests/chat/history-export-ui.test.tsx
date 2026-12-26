@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test } from 'bun:test';
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
 import type { HistoryLease } from '@/modules/chat/lib/history/chat-history';
@@ -13,6 +13,7 @@ import { deleteChatHistoryDatabase } from '@/modules/chat/lib/history/chat-histo
 import { ChatHistorySettings } from '@/modules/chat/ui/settings/chat-history-settings';
 import translations from '../../messages/en.json';
 import { createBrowserEnvironment } from '../support/browser-environment';
+import { until } from '../support/wait-for-react';
 import { message, OWNER, order, PEER, player } from './fixtures';
 
 let browser: ReturnType<typeof createBrowserEnvironment>;
@@ -29,13 +30,6 @@ function button(text: string) {
   );
   assert.ok(element, `Missing ${text}`);
   return element;
-}
-async function until(check: () => boolean) {
-  for (let i = 0; i < 100 && !check(); i++)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    });
-  assert.ok(check(), 'Export UI did not settle');
 }
 async function render(staff = true) {
   await act(async () =>

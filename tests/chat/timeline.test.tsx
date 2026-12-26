@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { NextIntlClientProvider } from 'next-intl';
 import { act, useState } from 'react';
 import type { PendingChatMessage } from '@/modules/chat/model/chat-delivery';

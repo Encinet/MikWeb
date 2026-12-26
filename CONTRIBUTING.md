@@ -26,7 +26,7 @@
 
 ## 多语言与资源
 
-界面文案同时更新 `messages/zh-CN.json` 和 `messages/en.json`，翻译键归入对应业务命名空间。新增、移动或删除键时同步修改调用方；动态外部键通过 `hasTranslationKey` 检查后使用。
+界面文案同时更新 `messages/zh-CN.json` 和 `messages/en.json`，翻译键归入对应业务命名空间。错误边界单独读取 `messages/page-error.json` 中的中英文案，避免向浏览器发送完整词库。新增、移动或删除键时同步修改调用方；动态外部键通过 `hasTranslationKey` 检查后使用。
 
 站点品牌由 `src/shared/config/site-config.ts` 定义：正式站名使用 `SITE_NAME`，紧凑的导航标识使用 `SITE_SHORT_NAME`，运营团队使用 `ORGANIZATION_NAME`。品牌名不随语言变化。翻译需要品牌名时使用 `{siteName}` 或 `{organizationName}`，调用时传入 `SITE_TRANSLATION_VALUES`；不要在组件中另建按语言划分的文案表。
 
@@ -51,6 +51,7 @@ icon: Home
 ---
 ```
 
+- 元信息使用 YAML。分组只接受 `label`、`order` 和可选的 `access`，默认公开。文章只接受上例中的四个字段，省略 `order` 时按文件顺序以 10 递增，省略 `icon` 时使用 `Home`。含冒号加空格的文本要加引号，例如 `title: "Guide: Start"`。
 - 中英文使用相同目录和文件名，分组、排序、图标与访问范围保持一致，同层级排序不重复。
 - 正文从 `##` 开始，至少包含一个二级标题；不要重复一级标题。
 - 管理分组保留 `access: staff`，仅在服务端验证管理身份后加载，不进入公开内容和搜索结果。
@@ -68,6 +69,12 @@ bun run test
 仅修改 Wiki 可运行 `bun check:wiki`，仅修改翻译可运行 `bun check:i18n`。路由、依赖或构建配置变更后补充 `bun run build`；界面变更检查实际页面和键盘操作。纯文档修改核对命令与链接即可。
 
 测试优先覆盖权限、数据完整性与关键状态变化，避免重复验证类型检查已保证的内容或简单展示细节。
+
+`bun run test`、`bun run test:chat` 和 `bun run test:compat` 默认使用 `--parallel`。Bun 按检测到的 CPU 核心数设置并行上限，按需启动进程，每个测试文件独立隔离。内存紧张时可用 `bun run test --parallel=4` 限制进程数。环境不支持多进程通信时，使用 `bun run test --parallel=1` 串行运行。
+
+测试从 `bun:test` 导入 `vi`，使用 `vi.spyOn`、`vi.stubEnv` 和 `vi.stubGlobal` 模拟依赖。[bunfig.toml](./bunfig.toml) 会在每个测试开始前恢复这些修改。
+
+需要 DOM 的测试在文件开头加 `// @vitest-environment happy-dom`，由 Bun 按文件加载。React 测试可从 [dom-test.ts](./tests/support/dom-test.ts) 导入 `test`，用 `await view.render(...)` 渲染，测试结束后自动卸载。需要保留 Bun 原生网络接口或为每次渲染单独创建窗口时，使用 [createBrowserEnvironment](./tests/support/browser-environment.ts) 并在结束时调用 `close()`。
 
 ## 提交
 

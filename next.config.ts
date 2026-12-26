@@ -11,11 +11,6 @@ const withNextIntl = createNextIntlPlugin('./i18n.ts');
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
-  // Bun misses Turbopack's generated Sharp alias in the development server.
-  turbopack:
-    process.env.NODE_ENV === 'development' && process.versions.bun
-      ? { resolveAlias: { sharp: './src/shared/server/sharp-dev.ts' } }
-      : undefined,
   async rewrites() {
     // Filesystem routes run first. Send remaining non-locale paths through the unlocalized
     // root's global 404 instead of treating missing resource names as locale parameters.

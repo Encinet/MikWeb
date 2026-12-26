@@ -1,7 +1,8 @@
 import type { AppLocale } from '@/shared/i18n/routing';
-// Generated from the canonical catalogs before dev/build; checked by check:i18n.
-import errorMessages from '@/site/error/lib/error-messages.generated.json';
+
+// The root error boundary renders without an intl provider or the full catalogs.
+import messages from '../../../../messages/page-error.json';
 
 export function getErrorContent(locale: AppLocale) {
-  return errorMessages[locale];
+  return messages[locale];
 }

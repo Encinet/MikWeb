@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'bun:test';
 import { chatInputHistory } from '@/modules/chat/model/chat-input-history';
 import { isValidChatInput } from '@/modules/chat/model/chat-protocol';
 import { message, OTHER, OWNER, PEER, player } from './fixtures';
