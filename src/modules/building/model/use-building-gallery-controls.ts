@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+
 import type { BuildingImageUrls } from '@/modules/building/model/building-types';
 import { isImeComposing } from '@/shared/lib/keyboard-composition';
 
@@ -9,13 +10,11 @@ export function useBuildingGalleryControls({
   images,
   next,
   prev,
-  reduceMotion,
 }: {
   imageIndex: number;
   images: BuildingImageUrls[];
   next: () => void;
   prev: () => void;
-  reduceMotion: boolean;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const thumbnailsRef = useRef<HTMLElement>(null);
@@ -64,8 +63,8 @@ export function useBuildingGalleryControls({
         : item.right > viewport.right
           ? item.right - viewport.right + 4
           : 0;
-    if (left) strip.scrollBy({ left, behavior: reduceMotion ? 'auto' : 'smooth' });
-  }, [imageIndex, reduceMotion]);
+    if (left) strip.scrollBy({ left });
+  }, [imageIndex]);
 
   useEffect(() => {
     const strip = thumbnailsRef.current;
@@ -80,16 +79,19 @@ export function useBuildingGalleryControls({
       return;
     }
     // Native lazy loading may start requests for the entire horizontal strip.
-    const observer = new IntersectionObserver((entries) => {
-      const seen: string[] = [];
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const button = entry.target as HTMLButtonElement;
-        seen.push(button.dataset.thumbnail!);
-        observer.unobserve(button);
-      }
-      if (seen.length) markSeen(seen);
-    }, { root: strip });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const seen: string[] = [];
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const button = entry.target as HTMLButtonElement;
+          seen.push(button.dataset.thumbnail!);
+          observer.unobserve(button);
+        }
+        if (seen.length) markSeen(seen);
+      },
+      { root: strip },
+    );
     for (const button of buttons) observer.observe(button);
     return () => observer.disconnect();
   }, [images]);

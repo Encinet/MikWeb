@@ -33,8 +33,7 @@ export function useChatHistoryWindow({
   read,
 }: Options) {
   const key = `${epoch}:${conversation}`;
-  const generation = useRef(0);
-  const busy = useRef(false);
+  const pending = useRef<symbol | null>(null);
   const lastArchiveRead = useRef({ key, revision: archiveRevision });
   const visible = useRef<ChatMessage[]>([]);
   const [missing, setMissing] = useState<string | null>(null);
@@ -50,8 +49,8 @@ export function useChatHistoryWindow({
   const load = useCallback(
     async (before?: string, targetId?: string, after?: string) => {
       const base = visible.current;
-      const version = ++generation.current;
-      busy.current = true;
+      const request = Symbol();
+      pending.current = request;
       setWindow((previous) =>
         previous.key === key
           ? { ...previous, loading: true, failed: false }
@@ -67,7 +66,7 @@ export function useChatHistoryWindow({
       );
       try {
         const page = await read(conversation, before, targetId, after);
-        if (version !== generation.current) return;
+        if (pending.current !== request) return;
         if (targetId && !page.messages.some((message) => message.id === targetId))
           setMissing(targetId);
         setWindow((previous) => ({
@@ -90,10 +89,10 @@ export function useChatHistoryWindow({
           failed: false,
         }));
       } catch {
-        if (version === generation.current)
+        if (pending.current === request)
           setWindow((previous) => ({ ...previous, key, loading: false, failed: true }));
       } finally {
-        if (version === generation.current) busy.current = false;
+        if (pending.current === request) pending.current = null;
       }
     },
     [key, conversation, read],
@@ -102,8 +101,7 @@ export function useChatHistoryWindow({
     setMissing(null);
     if (allowed) void load();
     return () => {
-      generation.current++;
-      busy.current = false;
+      pending.current = null;
     };
   }, [allowed, load]);
   const oldestLocal = window.messages[0]?.order;
@@ -118,7 +116,7 @@ export function useChatHistoryWindow({
       lastArchiveRead.current.revision === archiveRevision ||
       window.key !== key ||
       window.loading ||
-      busy.current
+      pending.current
     )
       return;
     lastArchiveRead.current = { key, revision: archiveRevision };
@@ -173,7 +171,7 @@ export function useChatHistoryWindow({
     allowed && target && target !== missing && !messages.some((message) => message.id === target),
   );
   useEffect(() => {
-    if (awaitingTarget && !window.loading && !busy.current && !window.failed)
+    if (awaitingTarget && !window.loading && !pending.current && !window.failed)
       void load(undefined, target ?? undefined);
   }, [awaitingTarget, target, load, window.loading, window.failed]);
   const last = messages.at(-1);
@@ -188,11 +186,11 @@ export function useChatHistoryWindow({
       window.older &&
       (window.hasNewer || Boolean(latest && last && last.order < latest.order)),
     later: () => {
-      if (!busy.current) void load(undefined, undefined, messages.at(-1)?.order);
+      if (!pending.current) void load(undefined, undefined, messages.at(-1)?.order);
     },
     older: window.key === key && window.older,
     earlier: () => {
-      if (!busy.current) void load(messages[0]?.order);
+      if (!pending.current) void load(messages[0]?.order);
     },
     latest: () => {
       setMissing(null);

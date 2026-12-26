@@ -47,7 +47,7 @@ function createSessionEnvironment() {
         document: environment.window.document,
       });
     },
-    mockFetch(fetcher: (input: RequestInfo | URL) => Promise<Response>) {
+    mockFetch(fetcher: (input: RequestInfo | URL, options?: RequestInit) => Promise<Response>) {
       vi.stubGlobal('fetch', fetcher);
     },
     async mount() {
@@ -176,14 +176,19 @@ test('successful logout clears the hint and ignores an older in-flight verificat
   try {
     await env.mount();
     const response = Promise.withResolvers<Response>();
-    env.mockFetch(async (input) =>
-      input === '/api/auth/me' ? response.promise : new Response(null, { status: 204 }),
-    );
+    const pending = Promise.withResolvers<AbortSignal>();
+    env.mockFetch(async (input, options) => {
+      if (input !== '/api/auth/me') return new Response(null, { status: 204 });
+      assert.ok(options?.signal);
+      pending.resolve(options.signal);
+      return response.promise;
+    });
     let refresh!: Promise<AuthAccount | null>;
     await act(async () => {
       refresh = env.state().refresh();
       await env.state().logout();
     });
+    assert.equal((await pending.promise).aborted, true);
     assert.equal(env.hint(), 'signed-out');
     await act(async () => {
       response.resolve(signedIn());
@@ -192,6 +197,40 @@ test('successful logout clears the hint and ignores an older in-flight verificat
     assert.equal(env.state().authenticated, false);
     assert.equal(env.hint(), 'signed-out');
     assert.equal(env.window.localStorage.getItem('mik-auth-navigation'), null);
+  } finally {
+    await env.close();
+  }
+});
+
+test('a superseded verification aborts without ending the current loading state', async () => {
+  const env = createSessionEnvironment();
+  const pending = Promise.withResolvers<Response>();
+  env.mockFetch(async () => signedIn());
+  try {
+    await env.mount();
+    env.mockFetch(
+      async (_input, options) =>
+        new Promise<Response>((_, reject) => {
+          const signal = options?.signal;
+          assert.ok(signal);
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+    );
+    let latest!: Promise<AuthAccount | null>;
+    await act(async () => {
+      const first = env.state().refresh();
+      env.mockFetch(async () => pending.promise);
+      latest = env.state().refresh();
+      assert.equal(await first, null);
+    });
+    assert.equal(env.state().isLoading, true);
+    assert.equal(env.state().authenticated, true);
+    await act(async () => {
+      pending.resolve(signedOut());
+      await latest;
+    });
+    assert.equal(env.state().isLoading, false);
+    assert.equal(env.state().authenticated, false);
   } finally {
     await env.close();
   }

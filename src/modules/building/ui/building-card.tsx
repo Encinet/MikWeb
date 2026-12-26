@@ -2,13 +2,14 @@
 
 import { Building2, Images, MapPin } from 'lucide-react';
 import { useState, ViewTransition } from 'react';
+
+import { prepareBuildingPreview } from '@/modules/building/lib/building-image-preview';
 import { getBuildingPath } from '@/modules/building/lib/building-links';
 import type { LocalizedBuilding } from '@/modules/building/model/building-types';
-import type { BuildingsTranslator } from '@/modules/building/ui/building-metadata';
-import { prepareBuildingPreview } from '@/modules/building/lib/building-image-preview';
 import { BuildingCover } from '@/modules/building/ui/building-cover';
+import type { BuildingsTranslator } from '@/modules/building/ui/building-metadata';
 import { BuilderSummary } from '@/modules/building/ui/building-metadata';
-import { Link } from '@/shared/i18n/navigation';
+import { Link, useRouter } from '@/shared/i18n/navigation';
 
 interface BuildingCardProps {
   building: LocalizedBuilding;
@@ -17,8 +18,11 @@ interface BuildingCardProps {
 }
 
 export function BuildingCard({ building, t, prioritizeCover = false }: BuildingCardProps) {
+  const router = useRouter();
+  const href = getBuildingPath(building.id);
+  // Intercepted detail routes still need a route-tree request per URL, even for the shell.
+  const prefetchGallery = () => router.prefetch(href, { kind: 'shell' });
   const [imageErrors, setImageErrors] = useState<string[]>([]);
-  const [prefetch, setPrefetch] = useState(false);
   const buildingImages = building.images;
   const coverImage = buildingImages.find(({ webp }) => !imageErrors.includes(webp));
 
@@ -33,11 +37,10 @@ export function BuildingCard({ building, t, prioritizeCover = false }: BuildingC
     >
       <article className="building-archive-card">
         <Link
-          href={getBuildingPath(building.id)}
-          prefetch={prefetch ? 'auto' : false}
-          onMouseEnter={() => setPrefetch(true)}
-          onFocus={() => setPrefetch(true)}
-          onTouchStart={() => setPrefetch(true)}
+          href={href}
+          prefetch={false}
+          onPointerEnter={prefetchGallery}
+          onFocus={prefetchGallery}
           onNavigate={() => {
             if (coverImage && coverImage === buildingImages[0]) prepareBuildingPreview(coverImage);
           }}

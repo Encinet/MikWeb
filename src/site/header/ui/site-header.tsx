@@ -1,7 +1,6 @@
 'use client';
 
 import { BookOpen, Building2, Heart, Home, MapIcon, Shield } from 'lucide-react';
-import { domAnimation, LazyMotion } from 'motion/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
@@ -68,8 +67,7 @@ export default function SiteHeader() {
       ? 0
       : Math.max(0.18, 0.32 - desktopUnderlineDistance * 0.04);
   const desktopUnderlineOrigin = (desktopUnderlineDirection === -1 ? 'right' : 'left') as
-    | 'left'
-    | 'right';
+    'left' | 'right';
 
   const switchLocale = () => {
     // A locale change replaces the root document, including its pre-paint initialization.
@@ -117,52 +115,50 @@ export default function SiteHeader() {
   }, [activeDesktopNavIndex]);
 
   return (
-    <LazyMotion features={domAnimation} strict>
-      <div
-        ref={headerRef}
-        className={`project-navbar-shell${isScrolled ? ' is-scrolled' : ''}${pathname === '/wiki' || pathname === '/map' ? ' is-docked-page' : ''}`}
-      >
-        <nav className="project-navbar-card">
-          <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
-            <div className="project-navbar-row flex items-center justify-between">
-              <SiteHeaderBrand subtitle={t('nav.brand.subtitle')} />
+    <div
+      ref={headerRef}
+      className={`project-navbar-shell${isScrolled ? ' is-scrolled' : ''}${pathname === '/wiki' || pathname === '/map' ? ' is-docked-page' : ''}`}
+    >
+      <nav className="project-navbar-card">
+        <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
+          <div className="project-navbar-row flex items-center justify-between">
+            <SiteHeaderBrand subtitle={t('nav.brand.subtitle')} />
 
-              <DesktopSiteHeaderNavigation
-                activePathname={pathname}
-                items={navItems}
-                underlineDirection={desktopUnderlineDirection}
-                underlineDistance={desktopUnderlineDistance}
-                underlineDuration={desktopUnderlineDuration}
-                underlineInitialScale={desktopUnderlineInitialScale}
-                underlineOrigin={desktopUnderlineOrigin}
-              />
-
-              <SiteHeaderControls
-                isMobileMenuOpen={isMobileMenuOpen}
-                mobileMenuId={mobileMenuId}
-                mobileMenuButtonRef={mobileMenuButtonRef}
-                localeLabel={localeChoice.label}
-                localeTarget={localeTarget}
-                localeTooltip={localeChoice.name}
-                onLocaleSwitch={switchLocale}
-                onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              />
-            </div>
-
-            <MobileSiteHeaderMenu
-              id={mobileMenuId}
-              openerRef={mobileMenuButtonRef}
+            <DesktopSiteHeaderNavigation
               activePathname={pathname}
-              isOpen={isMobileMenuOpen}
               items={navItems}
-              onClose={() => setIsMobileMenuOpen(false)}
+              underlineDirection={desktopUnderlineDirection}
+              underlineDistance={desktopUnderlineDistance}
+              underlineDuration={desktopUnderlineDuration}
+              underlineInitialScale={desktopUnderlineInitialScale}
+              underlineOrigin={desktopUnderlineOrigin}
+            />
+
+            <SiteHeaderControls
+              isMobileMenuOpen={isMobileMenuOpen}
+              mobileMenuId={mobileMenuId}
+              mobileMenuButtonRef={mobileMenuButtonRef}
               localeLabel={localeChoice.label}
               localeTarget={localeTarget}
+              localeTooltip={localeChoice.name}
               onLocaleSwitch={switchLocale}
+              onMobileMenuToggle={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             />
           </div>
-        </nav>
-      </div>
-    </LazyMotion>
+
+          <MobileSiteHeaderMenu
+            id={mobileMenuId}
+            openerRef={mobileMenuButtonRef}
+            activePathname={pathname}
+            isOpen={isMobileMenuOpen}
+            items={navItems}
+            onClose={() => setIsMobileMenuOpen(false)}
+            localeLabel={localeChoice.label}
+            localeTarget={localeTarget}
+            onLocaleSwitch={switchLocale}
+          />
+        </div>
+      </nav>
+    </div>
   );
 }

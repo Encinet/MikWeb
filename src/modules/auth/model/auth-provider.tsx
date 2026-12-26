@@ -26,21 +26,27 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [verified, setVerified] = useState(false);
   const verifiedAccount = useRef<string | null | undefined>(undefined);
-  const verificationGeneration = useRef(0);
+  const verification = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
-    const generation = ++verificationGeneration.current;
+    verification.current?.abort();
+    const controller = new AbortController();
+    verification.current = controller;
     setIsLoading(true);
     try {
-      const payload = await withRequestTimeout(10_000, async (signal) => {
-        const response = await fetch('/api/auth/me', {
-          cache: 'no-store',
-          signal,
-        });
-        if (!response.ok) throw new Error('Account verification unavailable');
-        return (await response.json()) as unknown;
-      });
-      if (generation !== verificationGeneration.current) return null;
+      const payload = await withRequestTimeout(
+        10_000,
+        async (signal) => {
+          const response = await fetch('/api/auth/me', {
+            cache: 'no-store',
+            signal,
+          });
+          if (!response.ok) throw new Error('Account verification unavailable');
+          return (await response.json()) as unknown;
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return null;
       if (!isAuthMeResponse(payload)) throw new Error('Invalid account verification response');
       const nextAccount = payload.authenticated ? payload.account : null;
       const previous = verifiedAccount.current;
@@ -57,15 +63,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
         previous === undefined ? navigationChanged : previous !== verifiedAccount.current;
       if (accountChanged) announceAccountChange();
       return nextAccount;
+    } catch (error) {
+      if (controller.signal.aborted) return null;
+      throw error;
     } finally {
-      if (generation === verificationGeneration.current) {
-        startTransition(() => setIsLoading(false));
-      }
+      if (verification.current === controller) verification.current = null;
+      if (!controller.signal.aborted) startTransition(() => setIsLoading(false));
     }
   }, []);
 
   const acceptAuthentication = useCallback((nextAccount: AuthAccount) => {
-    verificationGeneration.current++;
+    verification.current?.abort();
     verifiedAccount.current = nextAccount.playerUuid;
     rememberAuthNavigation(true);
     clearFetchValidatedJsonBrowserCache({ prefix: 'account:' });
@@ -90,7 +98,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         throw new Error(payload?.error ?? 'logout_failed');
       }
     });
-    verificationGeneration.current++;
+    verification.current?.abort();
     rememberAuthNavigation(false);
     clearFetchValidatedJsonBrowserCache({ prefix: 'account:' });
     setAccount(null);
@@ -105,7 +113,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     void refresh().catch(() => undefined);
 
     return () => {
-      verificationGeneration.current++;
+      verification.current?.abort();
     };
   }, [refresh]);
 

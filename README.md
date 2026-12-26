@@ -41,7 +41,7 @@ bun dev
 | `bun fmt <文件>` | 格式化指定文件 |
 | `bun run test` | 按本机 CPU 核心数自动并行运行回归测试，每个文件独立隔离 |
 
-网站部署在 Vercel，Next.js 构建和非 Edge 函数使用 Bun。函数运行时版本由 [vercel.json](./vercel.json) 单独指定，升级时先在 Preview 验证。浏览器支持范围见 [.browserslistrc](./.browserslistrc)。
+网站部署在 Vercel，Next.js 构建和非 Edge 函数使用 Bun。[vercel.json](./vercel.json) 按 [Vercel 支持的版本](https://vercel.com/docs/functions/runtimes/bun) 单独指定函数运行时为 `1.4.x`，升级时先在 Preview 验证。浏览器支持范围见 [.browserslistrc](./.browserslistrc)。
 
 ## 浏览器安全策略
 
@@ -53,7 +53,7 @@ bun dev
 
 ## MCP
 
-端点为 `https://mcmik.top/api/mcp`，使用 Streamable HTTP，提供在线玩家、公告、建筑、封禁和公开 Wiki 查询。
+端点为 `https://mcmik.top/api/mcp`，提供在线玩家、公告、建筑、封禁和公开 Wiki 查询。[HTTP 处理器](./src/modules/mcp/server/mcp-handler.ts) 使用官方 MCP SDK，同时支持 MCP 2026-07-28 和 2025 版无状态 Streamable HTTP 客户端。
 
 公开工具的定义、参数校验和查询实现在 `src/modules/mcp/server/public-mcp-tools.ts`。`/api/mcp` 负责协议接入。等浏览器正式开放 WebMCP 后，可新增浏览器适配层并复用这份工具目录。
 

@@ -1,6 +1,7 @@
 import { BookOpen, MapIcon } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
+
 import { HomeBuildingUpdatesSkeleton } from '@/modules/home/ui/home-building-updates';
 import { HomeBuildingUpdatesSection } from '@/modules/home/ui/home-building-updates-section';
 import HomeLiveOverview from '@/modules/home/ui/home-live-overview';
@@ -31,7 +32,7 @@ export default async function HomePage() {
             <Link
               className="home-project-button home-project-button--secondary"
               href="/wiki"
-              prefetch
+              prefetch="prefetch"
             >
               <BookOpen className="h-5 w-5" aria-hidden="true" />
               <span>{homeT('hero.wikiButton')}</span>

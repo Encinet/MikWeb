@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
+
 import { copyText } from '@/shared/lib/copy-text';
 
 export function useCopyFeedback(value: string) {
@@ -9,8 +10,7 @@ export function useCopyFeedback(value: string) {
     status: 'idle' | 'copied' | 'error';
     copying: boolean;
   }>({ value, status: 'idle', copying: false });
-  const operationRef = useRef(0);
-  const copyingRef = useRef(false);
+  const pending = useRef<Promise<boolean> | null>(null);
   const resetTimerRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -20,22 +20,21 @@ export function useCopyFeedback(value: string) {
         : { value, status: 'idle', copying: false },
     );
     return () => {
-      operationRef.current++;
-      copyingRef.current = false;
+      pending.current = null;
       if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
       resetTimerRef.current = null;
     };
   }, [value]);
 
   const copy = async () => {
-    if (copyingRef.current) return false;
-    copyingRef.current = true;
-    const operation = ++operationRef.current;
+    if (pending.current) return false;
     if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
     setFeedback({ value, status: 'idle', copying: true });
-    const success = await copyText(value);
-    if (operation !== operationRef.current) return false;
-    copyingRef.current = false;
+    const operation = copyText(value);
+    pending.current = operation;
+    const success = await operation;
+    if (pending.current !== operation) return false;
+    pending.current = null;
     setFeedback({ value, status: success ? 'copied' : 'error', copying: false });
     resetTimerRef.current = window.setTimeout(
       () => {

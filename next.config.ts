@@ -1,3 +1,5 @@
+import { relative } from 'node:path';
+
 import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 
@@ -11,6 +13,15 @@ const withNextIntl = createNextIntlPlugin('./i18n.ts');
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  turbopack: {
+    resolveAlias: {
+      // Cap injects a classic script. pako's import condition would select the ESM build.
+      'pako-inflate-umd': './' + relative(process.cwd(), require.resolve('pako/browser/inflate')),
+    },
+    rules: {
+      '*.css': { loaders: ['@tailwindcss/turbopack'] },
+    },
+  },
   async rewrites() {
     // Filesystem routes run first. Send remaining non-locale paths through the unlocalized
     // root's global 404 instead of treating missing resource names as locale parameters.
@@ -87,7 +98,6 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     globalNotFound: true,
-    optimizePackageImports: ['motion/react'],
   },
 };
 

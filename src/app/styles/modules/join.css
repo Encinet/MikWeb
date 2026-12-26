@@ -170,13 +170,12 @@
   gap: 0.5rem;
   margin-top: 1rem;
 }
-.join-captcha-widget,
+.join-captcha > cap-widget,
 .join-captcha-loading {
-  grid-area: 1 / 1;
   min-width: 0;
   min-height: 4rem;
 }
-.join-captcha-widget cap-widget {
+.join-captcha > cap-widget {
   /* Cap uses this background for its label masks, so it must be opaque. */
   --cap-background: var(--theme-surface-code-block);
   --cap-border-color: var(--theme-border-glass);
@@ -209,7 +208,6 @@
   font-size: 0.875rem;
 }
 .join-captcha-cancel {
-  grid-row: 2;
   justify-self: end;
 }
 .join-unavailable {

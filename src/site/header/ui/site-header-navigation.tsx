@@ -1,17 +1,20 @@
 'use client';
 
 import { Globe, MessageCircle, Play } from 'lucide-react';
-import { AnimatePresence, useReducedMotion } from 'motion/react';
-import * as m from 'motion/react-m';
 import { useTranslations } from 'next-intl';
 import type { CSSProperties, RefObject } from 'react';
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
+
 import { useAuth } from '@/modules/auth/model/use-auth';
 import { useHasMounted } from '@/shared/hooks/use-has-mounted';
 import { Link } from '@/shared/i18n/navigation';
 import type { SiteHeaderNavItem } from '@/site/header/lib/site-header-nav-item';
 import { useMobileNavigation } from '@/site/header/model/use-mobile-navigation';
+
+function navigationPrefetch(path: string) {
+  return path === '/wiki' ? 'prefetch' : 'shell';
+}
 
 interface DesktopSiteHeaderNavigationProps {
   activePathname: string;
@@ -41,7 +44,7 @@ export function DesktopSiteHeaderNavigation({
           <Link
             key={item.id}
             href={item.path}
-            prefetch={item.path === '/wiki' ? true : undefined}
+            prefetch={navigationPrefetch(item.path)}
             aria-current={isActive ? 'page' : undefined}
             className={`ui-nav-link${isActive ? ' ui-nav-link--active' : ''} relative inline-flex items-center gap-2 whitespace-nowrap py-2`}
           >
@@ -74,11 +77,11 @@ export function DesktopSiteHeaderNavigation({
 /** Both variants render in public HTML; the pre-paint hint selects the visible one. */
 function SiteHeaderSessionActions({
   activePathname,
-  mobile = false,
+  allowPrefetch = true,
   onNavigate,
 }: {
   activePathname: string;
-  mobile?: boolean;
+  allowPrefetch?: boolean;
   onNavigate?: () => void;
 }) {
   const t = useTranslations();
@@ -95,12 +98,14 @@ function SiteHeaderSessionActions({
           key={action.audience}
           href={action.path}
           prefetch={
-            verified && authenticated === (action.audience === 'signed-in') ? undefined : false
+            allowPrefetch && verified && authenticated === (action.audience === 'signed-in')
+              ? 'shell'
+              : false
           }
           onClick={onNavigate}
           aria-current={activePathname === action.path ? 'page' : undefined}
           data-auth-audience={action.audience}
-          className={`project-auth-variant ui-nav-chip ui-nav-chip--highlight inline-flex items-center justify-center gap-2 whitespace-nowrap px-4 ${mobile ? 'py-3' : 'py-2'}`}
+          className="project-auth-variant ui-nav-chip ui-nav-chip--highlight inline-flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2"
         >
           <action.icon className="h-4 w-4" aria-hidden="true" />
           <span>{action.label}</span>
@@ -134,69 +139,53 @@ export function MobileSiteHeaderMenu({
   onLocaleSwitch,
 }: MobileSiteHeaderMenuProps) {
   const mounted = useHasMounted();
-  const reducedMotion = useReducedMotion();
   const surfaceRef = useRef<HTMLDivElement>(null);
   useMobileNavigation(surfaceRef, openerRef, isOpen && mounted, onClose);
   const controlsT = useTranslations('nav.controls');
 
-  const menu = (
-    <AnimatePresence>
-      {isOpen ? (
-        <m.div
-          id={id}
-          ref={surfaceRef}
-          initial={reducedMotion ? false : { opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: reducedMotion ? 0 : 0.28, ease: 'easeInOut' }}
-          className="mobile-menu-frame xl:hidden"
-        >
-          <div className="mobile-menu-panel">
-            <div className="flex flex-col">
-              {items.map((item) => {
-                const isActive = activePathname === item.path;
+  if (!mounted) return null;
 
-                return (
-                  <Link
-                    key={item.id}
-                    href={item.path}
-                    prefetch={item.path === '/wiki' ? true : undefined}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={onClose}
-                    className={`ui-nav-link${isActive ? ' ui-nav-link--active' : ''} block py-3 px-4`}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-              <SiteHeaderSessionActions
-                activePathname={activePathname}
-                mobile
-                onNavigate={onClose}
-              />
-              <button
-                type="button"
-                className="mobile-menu-language"
-                aria-label={controlsT('switchLanguage', { language: localeLabel })}
-                onClick={() => {
-                  onClose();
-                  onLocaleSwitch();
-                }}
+  return createPortal(
+    <div id={id} ref={surfaceRef} inert={!isOpen} className="mobile-menu-frame xl:hidden">
+      <div className="mobile-menu-panel">
+        <div className="flex flex-col">
+          {items.map((item) => {
+            const isActive = activePathname === item.path;
+
+            return (
+              <Link
+                key={item.id}
+                href={item.path}
+                prefetch={isOpen && navigationPrefetch(item.path)}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={onClose}
+                className={`ui-nav-link${isActive ? ' ui-nav-link--active' : ''} block py-3 px-4`}
               >
-                <Globe className="h-4 w-4" aria-hidden="true" />
-                <span>{controlsT('language')}</span>
-                <span lang={localeTarget}>{localeLabel}</span>
-              </button>
-            </div>
-          </div>
-        </m.div>
-      ) : null}
-    </AnimatePresence>
+                {item.label}
+              </Link>
+            );
+          })}
+          <SiteHeaderSessionActions
+            activePathname={activePathname}
+            allowPrefetch={isOpen}
+            onNavigate={onClose}
+          />
+          <button
+            type="button"
+            className="mobile-menu-language"
+            aria-label={controlsT('switchLanguage', { language: localeLabel })}
+            onClick={() => {
+              onClose();
+              onLocaleSwitch();
+            }}
+          >
+            <Globe className="h-4 w-4" aria-hidden="true" />
+            <span>{controlsT('language')}</span>
+            <span lang={localeTarget}>{localeLabel}</span>
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
-
-  if (!mounted) {
-    return null;
-  }
-
-  return createPortal(menu, document.body);
 }

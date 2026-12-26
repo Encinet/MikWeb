@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { authRequest } from '@/modules/auth/lib/auth-request';
 import type { AuthAccount } from '@/modules/auth/model/auth-types';
 import { useAuth } from '@/modules/auth/model/use-auth';
@@ -80,14 +81,13 @@ export function useBuildingSubmissionForm() {
   }, []);
 
   const draftKey = useRef('');
-  const accountGeneration = useRef(0);
   const historyRequest = useRef(0);
-  const activeAccount = useRef(account?.playerUuid);
+  const activeAccount = useRef<{ playerUuid?: string; signal: AbortSignal } | null>(null);
   const pendingSubmission = useRef<AbortController | null>(null);
   useEffect(() => {
-    accountGeneration.current++;
+    const lifetime = new AbortController();
     draftKey.current = '';
-    activeAccount.current = account?.playerUuid;
+    activeAccount.current = { playerUuid: account?.playerUuid, signal: lifetime.signal };
     setIsLoadingSubmissions(false);
     setIsResolvingPlayer(false);
     setPlayerInput('');
@@ -102,7 +102,8 @@ export function useBuildingSubmissionForm() {
     );
     setDraftImages(draftImagesRef.current);
     return () => {
-      accountGeneration.current++;
+      lifetime.abort();
+      activeAccount.current = null;
       pendingSubmission.current?.abort();
       pendingSubmission.current = null;
       pendingImages.current?.abort();
@@ -113,13 +114,14 @@ export function useBuildingSubmissionForm() {
 
   const loadSubmissions = useCallback(
     async (options: { force?: boolean } = {}) => {
-      if (activeAccount.current !== account?.playerUuid) return;
+      const current = activeAccount.current;
+      if (!current || current.playerUuid !== account?.playerUuid) return;
       if (!account) {
         setSubmissions([]);
         return;
       }
-      const generation = accountGeneration.current;
       const request = ++historyRequest.current;
+      const isCurrent = () => !current.signal.aborted && request === historyRequest.current;
       showFeedback('history', null);
       setIsLoadingSubmissions(true);
       try {
@@ -137,17 +139,16 @@ export function useBuildingSubmissionForm() {
           },
           fallbackErrorMessage: 'Failed to load building submissions',
         });
-        if (generation !== accountGeneration.current || request !== historyRequest.current) return;
+        if (!isCurrent()) return;
         if (result.status !== 'success') {
           throw new Error('load_failed');
         }
         setSubmissions(result.data.submissions);
       } catch {
-        if (generation !== accountGeneration.current || request !== historyRequest.current) return;
+        if (!isCurrent()) return;
         showFeedback('history', { message: t('states.loadFailed'), kind: 'error' });
       } finally {
-        if (generation === accountGeneration.current && request === historyRequest.current)
-          setIsLoadingSubmissions(false);
+        if (isCurrent()) setIsLoadingSubmissions(false);
       }
     },
     [account, showFeedback, t],
@@ -178,9 +179,7 @@ export function useBuildingSubmissionForm() {
     [builders],
   );
   const canSubmit =
-    authenticated &&
-    pendingCount < MAX_PENDING_BUILDING_SUBMISSIONS &&
-    !isUploading;
+    authenticated && pendingCount < MAX_PENDING_BUILDING_SUBMISSIONS && !isUploading;
 
   const updateForm = (key: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -188,16 +187,23 @@ export function useBuildingSubmissionForm() {
 
   const resolvePlayer = async () => {
     const name = playerInput.trim();
-    if (!name || isResolvingPlayer) return;
-
-    const generation = accountGeneration.current;
+    const currentAccount = activeAccount.current;
+    if (
+      !name ||
+      isResolvingPlayer ||
+      !currentAccount ||
+      currentAccount.playerUuid !== account?.playerUuid
+    )
+      return;
+    const { signal } = currentAccount;
     showFeedback('builders', null);
     setIsResolvingPlayer(true);
     try {
       const payload = await authRequest<{ player?: unknown }>('/api/account/players/resolve', {
         body: { name },
+        signal,
       });
-      if (generation !== accountGeneration.current) return;
+      if (signal.aborted) return;
       if (!isPlayerIdentity(payload.player)) {
         throw new Error('not_found');
       }
@@ -210,10 +216,10 @@ export function useBuildingSubmissionForm() {
       });
       setPlayerInput('');
     } catch {
-      if (generation !== accountGeneration.current) return;
+      if (signal.aborted) return;
       showFeedback('builders', { message: t('states.playerNotFound'), kind: 'error' });
     } finally {
-      if (generation === accountGeneration.current) setIsResolvingPlayer(false);
+      if (!signal.aborted) setIsResolvingPlayer(false);
     }
   };
 
@@ -358,10 +364,7 @@ export function useBuildingSubmissionForm() {
         },
       });
       controller.signal.throwIfAborted();
-      if (
-        !isBuildingSubmissionCreateResponse(result) ||
-        result.playerUuid !== account.playerUuid
-      )
+      if (!isBuildingSubmissionCreateResponse(result) || result.playerUuid !== account.playerUuid)
         throw new Error('invalid_response');
       historyRequest.current++;
       setIsLoadingSubmissions(false);

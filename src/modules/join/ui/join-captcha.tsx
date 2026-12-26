@@ -1,11 +1,17 @@
 'use client';
 
 import { useLocale, useTranslations } from 'next-intl';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useTheme } from 'next-themes';
+import { createElement, useEffect, useEffectEvent, useState } from 'react';
+
 import { loadJoinCaptcha } from '@/modules/join/lib/load-join-captcha';
 import type { JoinCaptchaConfig } from '@/modules/join/model/join-captcha';
 import { isCapToken } from '@/modules/join/model/join-captcha';
 import { isRecord } from '@/shared/lib/is-record';
+
+function isActiveWidget(event: Event) {
+  return event.currentTarget instanceof HTMLElement && event.currentTarget.isConnected;
+}
 
 export function JoinCaptcha({
   config,
@@ -20,64 +26,56 @@ export function JoinCaptcha({
 }) {
   const t = useTranslations('join.captcha');
   const locale = useLocale();
-  const host = useRef<HTMLDivElement>(null);
-  const [loaded, setLoaded] = useState(false);
-  const verified = useEffectEvent(onVerified);
+  const { resolvedTheme } = useTheme();
+  const [loadedEndpoint, setLoadedEndpoint] = useState<string>();
   const failed = useEffectEvent(onError);
-  const label = t('verify');
-  const errorLabel = t('failed');
+  const { apiEndpoint } = config;
 
   useEffect(() => {
-    const container = host.current;
-    if (!container) return;
-    const lifetime = new AbortController();
-    const { signal } = lifetime;
-    const stop = () => {
-      lifetime.abort();
+    let active = true;
+    const fail = () => {
+      if (!active) return;
+      active = false;
       window.clearTimeout(timer);
-    };
-    const error = () => {
-      if (signal.aborted) return;
-      stop();
       failed();
     };
-    const timer = window.setTimeout(error, 12_000);
-    void loadJoinCaptcha(config.apiEndpoint)
-      .then(() => {
-        if (signal.aborted || host.current !== container) return;
-        window.clearTimeout(timer);
-        const widget: HTMLElement = document.createElement('cap-widget');
-        widget.setAttribute('data-cap-api-endpoint', config.apiEndpoint);
-        widget.setAttribute('data-cap-lang', locale.toLowerCase());
-        widget.setAttribute('data-cap-i18n-initial-state', label);
-        widget.setAttribute('data-cap-i18n-error-label', errorLabel);
-        widget.addEventListener(
-          'solve',
-          (event) => {
-            const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
-            if (isRecord(detail) && isCapToken(detail.token)) verified(detail.token);
-          },
-          { signal },
-        );
-        widget.addEventListener('error', error, { signal });
-        container.append(widget);
-        setLoaded(true);
-      })
-      .catch(error);
+    const timer = window.setTimeout(fail, 12_000);
+    void loadJoinCaptcha(apiEndpoint).then(() => {
+      window.clearTimeout(timer);
+      if (active) setLoadedEndpoint(apiEndpoint);
+    }, fail);
     return () => {
-      stop();
-      container.replaceChildren();
+      active = false;
+      window.clearTimeout(timer);
     };
-  }, [config.apiEndpoint, locale, label, errorLabel]);
+  }, [apiEndpoint]);
 
   return (
     <div className="join-captcha">
-      <div ref={host} className="join-captcha-widget" />
-      {!loaded ? (
+      {loadedEndpoint === apiEndpoint ? (
+        createElement('cap-widget', {
+          // Cap observes theme changes and reads the locale on connection.
+          key: locale,
+          'data-cap-api-endpoint': apiEndpoint,
+          'data-cap-lang': locale.toLowerCase(),
+          'data-cap-theme':
+            resolvedTheme === 'dark' || resolvedTheme === 'light' ? resolvedTheme : undefined,
+          'data-cap-i18n-initial-state': t('verify'),
+          'data-cap-i18n-error-label': t('failed'),
+          onsolve(event: Event) {
+            if (!isActiveWidget(event)) return;
+            const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+            if (isRecord(detail) && isCapToken(detail.token)) onVerified(detail.token);
+          },
+          onerror(event: Event) {
+            if (isActiveWidget(event)) onError();
+          },
+        })
+      ) : (
         <p className="join-captcha-loading" role="status">
           {t('loading')}
         </p>
-      ) : null}
+      )}
       <button type="button" className="ui-action-button join-captcha-cancel" onClick={onCancel}>
         {t('cancel')}
       </button>

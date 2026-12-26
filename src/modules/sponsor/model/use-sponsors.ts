@@ -9,17 +9,18 @@ type SponsorsState = { status: 'loading' | 'error' } | { status: 'success'; data
 
 export function useSponsors(errorMessage: string) {
   const [state, setState] = useState<SponsorsState>({ status: 'loading' });
-  const requestId = useRef(0);
+  const pending = useRef<Promise<unknown> | null>(null);
 
   const fetchSponsors = useCallback(
     async (force = false) => {
-      const currentRequest = ++requestId.current;
       setState({ status: 'loading' });
 
-      const result = await loadSponsors(errorMessage, force);
-      if (currentRequest === requestId.current) {
-        setState(result.status === 'success' ? result : { status: 'error' });
-      }
+      const request = loadSponsors(errorMessage, force);
+      pending.current = request;
+      const result = await request;
+      if (pending.current !== request) return;
+      pending.current = null;
+      setState(result.status === 'success' ? result : { status: 'error' });
     },
     [errorMessage],
   );
@@ -27,7 +28,7 @@ export function useSponsors(errorMessage: string) {
   useEffect(() => {
     void fetchSponsors();
     return () => {
-      requestId.current++;
+      pending.current = null;
     };
   }, [fetchSponsors]);
 

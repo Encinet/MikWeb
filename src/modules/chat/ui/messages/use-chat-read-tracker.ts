@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useEffectEvent, useRef } from 'react';
+
 import type { ChatReadCursor } from '@/modules/chat/model/chat-reading';
 import { compareCursors } from '@/modules/chat/model/chat-reading';
 
@@ -38,12 +39,13 @@ export function useChatReadTracker(
   useEffect(() => {
     const element = root.current;
     if (!element) return;
+    const visibleNodes = visible.current;
     const current = new IntersectionObserver(
       (entries) => {
         if (observer.current !== current) return;
         for (const entry of entries) {
-          if (entry.isIntersecting) visible.current.add(entry.target);
-          else visible.current.delete(entry.target);
+          if (entry.isIntersecting) visibleNodes.add(entry.target);
+          else visibleNodes.delete(entry.target);
         }
         report();
       },
@@ -56,7 +58,7 @@ export function useChatReadTracker(
     return () => {
       current.disconnect();
       observer.current = null;
-      visible.current.clear();
+      visibleNodes.clear();
       window.removeEventListener('focus', report);
       document.removeEventListener('visibilitychange', report);
     };

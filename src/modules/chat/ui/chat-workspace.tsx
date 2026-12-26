@@ -83,6 +83,7 @@ export function ChatWorkspace({
   const commonT = useTranslations('common');
   const owner = account.playerUuid;
   const chat = useWebChat();
+  const { subscribeMessages, dismissPending } = chat;
   const {
     workspace,
     mutate,
@@ -207,8 +208,8 @@ export function ChatWorkspace({
     chat.staff,
   );
   useEffect(
-    () => chat.subscribeMessages(notifications.receive),
-    [chat.subscribeMessages, notifications.receive],
+    () => subscribeMessages(notifications.receive),
+    [subscribeMessages, notifications.receive],
   );
   const draft = workspace.drafts[key]?.text ?? '';
   const changeDraft = useCallback(
@@ -250,12 +251,15 @@ export function ChatWorkspace({
   const gameCopy = game && gameReadableFor === consentKey ? game : undefined;
   const gameDelivery: ChatGameDelivery | undefined = gameCopy ? { sessions: gameCopy } : undefined;
   const available = online && channelAllowed && (isChannel || webAvailable);
-  useEffect(() => { setGameReadableFor(null); }, [consentKey, online]);
-  const conversationSync = selected.channel === 'private' ? 'current' : historySyncStatus(
-    chat.serverHistory[selected.channel],
-    online && channelAllowed,
-  );
-  const conversationArchiveRevision = selected.channel === 'private' ? 0 : chat.serverHistory[selected.channel]?.revision ?? 0;
+  useEffect(() => {
+    setGameReadableFor(null);
+  }, [consentKey, online]);
+  const conversationSync =
+    selected.channel === 'private'
+      ? 'current'
+      : historySyncStatus(chat.serverHistory[selected.channel], online && channelAllowed);
+  const conversationArchiveRevision =
+    selected.channel === 'private' ? 0 : (chat.serverHistory[selected.channel]?.revision ?? 0);
   const title =
     selected.channel === 'private'
       ? (peer?.name ?? selected.name)
@@ -270,7 +274,7 @@ export function ChatWorkspace({
   });
   const composeHint = gameCopy
     ? 'privateGameVisible'
-    : feedback.composeHint ?? (!isChannel && !webAvailable ? 'privateWebOffline' : null);
+    : (feedback.composeHint ?? (!isChannel && !webAvailable ? 'privateWebOffline' : null));
   const historyWindow = useChatHistoryWindow({
     owner,
     conversation: key,
@@ -297,7 +301,8 @@ export function ChatWorkspace({
     (value: Partial<ChatPreferences>) => {
       const encryptedHistory = value.saveEncryptedMessages
         ? [...chat.latestMessages, ...chat.messages].filter(
-            (message) => message.kind === 'user' && message.channel === 'private' && message.encrypted,
+            (message) =>
+              message.kind === 'user' && message.channel === 'private' && message.encrypted,
           )
         : undefined;
       mutate({ type: 'preferences', value, encryptedHistory });
@@ -358,17 +363,19 @@ export function ChatWorkspace({
       const restored = [getDraft(key), message.text].filter(Boolean).join(' ');
       restoredSend.current = message.status === 'unknown' && !getDraft(key) ? message : null;
       changeDraft(restored);
-      chat.dismissPending(message.requestId);
+      dismissPending(message.requestId);
       input.current?.focus();
     },
-    [getDraft, key, changeDraft, chat.dismissPending],
+    [getDraft, key, changeDraft, dismissPending],
   );
   const chooseSearchResult = (destination: ChatDestination, messageId: string) => {
     selectConversation(destination, messageId);
     // Match the workspace's split-view breakpoint; narrow screens return to the message.
     if (!window.matchMedia('(min-width: 1180px)').matches) setPanel(null);
   };
-  const wasmError = chat.connection.error?.startsWith('chat_wasm_') ? chat.connection.error : undefined;
+  const wasmError = chat.connection.error?.startsWith('chat_wasm_')
+    ? chat.connection.error
+    : undefined;
   if (!workspaceVisible) {
     const { connection } = chat;
     const failed = connection.status === 'error';
@@ -379,7 +386,9 @@ export function ChatWorkspace({
         message={
           failed
             ? errorText(connection.error)
-            : wasmError ? errorText(wasmError) : t(limited ? 'connection.rateLimited' : chatConnectionLabel(connection))
+            : wasmError
+              ? errorText(wasmError)
+              : t(limited ? 'connection.rateLimited' : chatConnectionLabel(connection))
         }
       >
         {failed || (connection.status === 'reconnecting' && !limited) ? (
@@ -447,9 +456,11 @@ export function ChatWorkspace({
   const connectionMessage =
     chat.connection.error === 'rate_limited'
       ? t('connection.rateLimited')
-      : wasmError ? errorText(wasmError) : chat.connection.status === 'error'
-        ? errorText(chat.connection.error)
-        : null;
+      : wasmError
+        ? errorText(wasmError)
+        : chat.connection.status === 'error'
+          ? errorText(chat.connection.error)
+          : null;
   const searchArchiveRevision = allHistory
     ? Math.max(...channels.map((channel) => chat.serverHistory[channel]?.revision ?? 0))
     : conversationArchiveRevision;

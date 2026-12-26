@@ -1,7 +1,6 @@
 'use client';
 
 import { ArrowLeft, X } from 'lucide-react';
-import { useReducedMotion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import {
   addTransitionType,
@@ -12,13 +11,14 @@ import {
   useState,
   ViewTransition,
 } from 'react';
+
 import type { LocalizedBuilding } from '@/modules/building/model/building-types';
 import { useBuildingGallery } from '@/modules/building/model/use-building-gallery';
 import { useBuildingGalleryControls } from '@/modules/building/model/use-building-gallery-controls';
+import { BuildingCover } from '@/modules/building/ui/building-cover';
 import { BuildingGalleryDetails } from '@/modules/building/ui/building-gallery-details';
 import { BuildingGalleryFrame } from '@/modules/building/ui/building-gallery-frame';
 import { BuildingGalleryViewer } from '@/modules/building/ui/building-gallery-viewer';
-import { BuildingCover } from '@/modules/building/ui/building-cover';
 import { BuildingShareActions } from '@/modules/building/ui/building-share-actions';
 import { Link, useRouter } from '@/shared/i18n/navigation';
 import { isImeComposing } from '@/shared/lib/keyboard-composition';
@@ -34,7 +34,6 @@ export function BuildingGallery({
   const router = useRouter();
   const titleId = useId();
   const gallery = useBuildingGallery(building.images, modal);
-  const reduceMotion = useReducedMotion();
   const [focused, setFocused] = useState(false);
   const imageOccurrences = new Map<string, number>();
   const thumbnails = building.images.map((image) => {
@@ -48,11 +47,10 @@ export function BuildingGallery({
     images: building.images,
     next: gallery.next,
     prev: gallery.prev,
-    reduceMotion: Boolean(reduceMotion),
   });
   const close = () => router.back();
   const changeFocus = (next: boolean) => {
-    if (reduceMotion) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setFocused(next);
       return;
     }

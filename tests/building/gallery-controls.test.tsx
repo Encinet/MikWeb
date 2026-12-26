@@ -25,7 +25,6 @@ function Harness({
     images,
     next: () => onNavigate(1),
     prev: () => onNavigate(-1),
-    reduceMotion: true,
   });
   return (
     <div className="building-archive-overlay">
@@ -103,10 +102,10 @@ test('keyboard image changes scroll only the thumbnail strip enough to reveal th
   const buttons = strip.querySelectorAll('button');
   buttons[1].getBoundingClientRect = () => ({ left: 280, right: 340 }) as DOMRect;
   await render(1);
-  assert.deepEqual(scrolls, [{ left: 44, behavior: 'auto' }]);
+  assert.deepEqual(scrolls, [{ left: 44 }]);
   buttons[0].getBoundingClientRect = () => ({ left: 60, right: 120 }) as DOMRect;
   await render(0);
-  assert.deepEqual(scrolls.at(-1), { left: -44, behavior: 'auto' });
+  assert.deepEqual(scrolls.at(-1), { left: -44 });
   buttons[2].getBoundingClientRect = () => ({ left: 160, right: 220 }) as DOMRect;
   await render(2);
   assert.equal(scrolls.length, 2);

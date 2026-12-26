@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+
 import type { BanItem } from '@/modules/ban/model/ban-types';
 import { isBanItemArray } from '@/modules/ban/model/ban-validation';
 import { dataApiUrl } from '@/shared/api/data-api-url';
@@ -12,14 +13,13 @@ export function useBans(errorMessage: string) {
   const [entries, setEntries] = useState<BanItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const requestId = useRef(0);
+  const pending = useRef<Promise<unknown> | null>(null);
 
   const fetchBans = useCallback(
     async (force = false) => {
-      const currentRequest = ++requestId.current;
       setIsLoading(true);
       setError(null);
-      const result = await fetchValidatedJson({
+      const request = fetchValidatedJson({
         url: dataApiUrl('/bans'),
         validate: isBanItemArray,
         timeoutMs: 15_000,
@@ -27,7 +27,10 @@ export function useBans(errorMessage: string) {
         fallbackErrorMessage: errorMessage,
         invalidDataMessage: errorMessage,
       });
-      if (currentRequest !== requestId.current) return;
+      pending.current = request;
+      const result = await request;
+      if (pending.current !== request) return;
+      pending.current = null;
       if (result.status === 'success') setEntries(result.data);
       else setError(result.error);
       setIsLoading(false);
@@ -38,7 +41,7 @@ export function useBans(errorMessage: string) {
   useEffect(() => {
     void fetchBans();
     return () => {
-      requestId.current++;
+      pending.current = null;
     };
   }, [fetchBans]);
 

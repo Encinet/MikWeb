@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react';
 import { useEffectEvent, useLayoutEffect } from 'react';
+
 import { captureFocusReturn } from '@/shared/lib/focus-return';
 import { isImeComposing } from '@/shared/lib/keyboard-composition';
 import { readSafeViewportBounds } from '@/shared/lib/viewport-bounds';
@@ -15,19 +16,13 @@ export function useMobileNavigation(
   const close = useEffectEvent(onClose);
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
-    if (!surface) return;
-    surface.inert = !isOpen;
-    if (!isOpen) {
-      surface.setAttribute('aria-hidden', 'true');
-      return;
-    }
-    surface.removeAttribute('aria-hidden');
-    const focusReturn = captureFocusReturn(openerRef.current);
+    const opener = openerRef.current;
+    if (!surface || !opener || !isOpen) return;
+    const focusReturn = captureFocusReturn(opener);
     let restoreFocus = true;
     const desktop = window.matchMedia('(min-width: 1280px)');
     const position = () => {
-      const anchor = openerRef.current?.getBoundingClientRect();
-      if (!anchor) return;
+      const anchor = opener.getBoundingClientRect();
       const viewport = readSafeViewportBounds();
       const gutter = 16;
       const top = anchor.bottom + 8;
@@ -55,7 +50,7 @@ export function useMobileNavigation(
       position();
     };
     const isInside = (target: EventTarget | null) =>
-      target instanceof Node && (surface.contains(target) || openerRef.current?.contains(target));
+      target instanceof Node && (surface.contains(target) || opener.contains(target));
     const leave = (event: Event) => {
       if (isInside(event.target)) return;
       restoreFocus = false;
@@ -67,39 +62,29 @@ export function useMobileNavigation(
       close();
     };
     surface.querySelector<HTMLElement>('a[href], button')?.focus({ preventScroll: true });
-    document.addEventListener('keydown', keydown);
-    document.addEventListener('pointerdown', leave);
-    document.addEventListener('focusin', leave);
-    desktop.addEventListener('change', resize);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener('keydown', keydown, { signal });
+    document.addEventListener('pointerdown', leave, { signal });
+    document.addEventListener('focusin', leave, { signal });
+    desktop.addEventListener('change', resize, { signal });
+    window.addEventListener('resize', resize, { signal });
+    window.addEventListener('scroll', scroll, { capture: true, signal });
+    window.visualViewport?.addEventListener('resize', position, { signal });
+    window.visualViewport?.addEventListener('scroll', position, { signal });
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
     observer?.observe(surface);
-    if (openerRef.current) {
-      observer?.observe(openerRef.current);
-      if (openerRef.current.parentElement) observer?.observe(openerRef.current.parentElement);
-    }
-    window.addEventListener('resize', resize);
-    window.addEventListener('scroll', scroll, true);
-    window.visualViewport?.addEventListener('resize', position);
-    window.visualViewport?.addEventListener('scroll', position);
+    observer?.observe(opener);
+    if (opener.parentElement) observer?.observe(opener.parentElement);
     resize();
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('scroll', scroll, true);
-      window.visualViewport?.removeEventListener('resize', position);
-      window.visualViewport?.removeEventListener('scroll', position);
-      document.removeEventListener('keydown', keydown);
-      document.removeEventListener('pointerdown', leave);
-      document.removeEventListener('focusin', leave);
-      desktop.removeEventListener('change', resize);
-      // AnimatePresence retains this surface during exit, after navigation has closed.
-      surface.inert = true;
-      surface.setAttribute('aria-hidden', 'true');
+      listeners.abort();
       if (
         restoreFocus &&
         (surface.contains(document.activeElement) ||
           document.activeElement === document.body ||
-          document.activeElement === openerRef.current)
+          document.activeElement === opener)
       )
         focusReturn.restore();
       else focusReturn.dispose();

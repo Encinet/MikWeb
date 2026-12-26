@@ -4,6 +4,7 @@ import { onTestFinished, vi } from 'bun:test';
 import assert from 'node:assert/strict';
 
 import { NextIntlClientProvider } from 'next-intl';
+import { ThemeProvider, useTheme } from 'next-themes';
 import { act } from 'react';
 
 import type { JoinPageData } from '@/modules/join/model/join-group';
@@ -14,20 +15,18 @@ import zh from '../../messages/zh-CN.json';
 import { test } from '../support/dom-test';
 import { joinPageData } from './join-fixture';
 
-await vi.mock('@/modules/join/lib/load-join-captcha', () => ({
-  loadJoinCaptcha: async () => {},
-}));
+// Reuse the registration when Bun reruns the file in the same window.
+await vi.mock('cap-widget', () => {
+  if (!window.customElements.get('cap-widget')) {
+    window.customElements.define('cap-widget', class extends window.HTMLElement {});
+  }
+  return {};
+});
 
 function code(value = '123456', milliseconds = 60000) {
-  return Response.json({
-    code: value,
-    serverTime: Date.now(),
-    expiresAt: Date.now() + milliseconds,
-  });
+  const serverTime = Date.now();
+  return Response.json({ code: value, serverTime, expiresAt: serverTime + milliseconds });
 }
-
-// Simulate widget events without contacting Cap.
-window.customElements.define('cap-widget', class extends window.HTMLElement {});
 
 function page(locale: 'zh-CN' | 'en', data: JoinPageData = joinPageData) {
   return (
@@ -62,6 +61,79 @@ async function getCode(container: ParentNode, index = 0) {
   await act(async () => button(container, index).click());
   await verify(container, index);
 }
+
+test('changing the site theme keeps the active Cap challenge and keyboard focus', async ({
+  view,
+}) => {
+  onTestFinished(() => localStorage.removeItem('join-test-theme'));
+  let changeTheme: (theme: string) => void;
+  function ThemedPage() {
+    changeTheme = useTheme().setTheme;
+    return page('en');
+  }
+
+  await view.render(
+    <ThemeProvider
+      defaultTheme="dark"
+      enableSystem={false}
+      storageKey="join-test-theme"
+      scriptProps={{ type: 'text/plain' }}
+    >
+      <ThemedPage />
+    </ThemeProvider>,
+  );
+  await act(async () => button(view.container).click());
+  const widget = view.container.querySelector('cap-widget');
+  assert.ok(widget);
+  assert.equal(widget.dataset.capTheme, 'dark');
+  widget.tabIndex = 0;
+  widget.focus();
+  await act(async () => changeTheme('light'));
+  assert.equal(widget.dataset.capTheme, 'light');
+  assert.equal(view.container.querySelector('cap-widget'), widget);
+  assert.equal(document.activeElement, widget);
+});
+
+test('Cap configures its inflater and isolated frame without native decompression', async ({
+  view,
+}) => {
+  vi.stubGlobal('DecompressionStream', undefined);
+  await view.render(page('en'));
+  await act(async () => button(view.container).click());
+  assert.ok(view.container.querySelector('cap-widget'));
+  assert.ok(window.CAP_PAKO_URL);
+  assert.ok(window.CAP_CUSTOM_WASM_URL && window.CAP_CUSTOM_HASHWX_URL);
+  assert.equal(window.CAP_ISOLATE, true);
+});
+
+test('detached Cap events cannot resolve or fail a new challenge', async ({ view }) => {
+  const fetchCode = vi.fn(async () => code());
+  vi.stubGlobal('fetch', fetchCode);
+  await view.render(page('en'));
+  await act(async () => button(view.container).click());
+  const previous = view.container.querySelector<HTMLElement>('cap-widget')!;
+  await act(async () =>
+    view.container.querySelector<HTMLButtonElement>('.join-captcha-cancel')!.click(),
+  );
+  await act(async () => button(view.container).click());
+  const current = view.container.querySelector<HTMLElement>('cap-widget')!;
+  assert.ok(current && previous && previous !== current);
+  await act(async () => {
+    previous.dispatchEvent(new CustomEvent('solve', { detail: { token: 'stale' } }));
+    previous.dispatchEvent(new CustomEvent('error'));
+    current.dispatchEvent(new CustomEvent('solve', { detail: { token: 'invalid token' } }));
+  });
+  assert.equal(fetchCode.mock.calls.length, 0);
+  assert.ok(current.isConnected);
+  await act(async () => {
+    current.dispatchEvent(new CustomEvent('error'));
+  });
+  assert.ok(!current.isConnected);
+  assert.match(
+    view.container.querySelector('.join-message')!.textContent,
+    /verification is unavailable/i,
+  );
+});
 
 test('selected and button-copied codes preserve all six digits; expiry restores the request action', async ({
   view,

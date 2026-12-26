@@ -59,6 +59,10 @@ icon: Home
 
 ## 验证
 
+开发和生产构建都使用 Turbopack。Tailwind CSS 由 [next.config.ts](./next.config.ts) 中的 `@tailwindcss/turbopack` 加载，升级时与 `tailwindcss` 保持相同版本。
+
+[资源准备脚本](./scripts/prepare-cap-assets.ts) 校验 Cap 所需的 WASM 版本并发布许可证。Turbopack 通过 [验证码加载器](./src/modules/join/lib/load-join-captcha.ts) 里的 `new URL(..., import.meta.url)` 打包同源资源。Cap 优先使用浏览器原生解压，缺少该能力时才按需加载 pako。升级时确认该脚本仍是 UMD 格式，可通过 `window.pako.inflateRaw` 调用。
+
 用 `bun fmt <文件>` 格式化修改的代码，再运行下面的检查和测试：
 
 ```bash

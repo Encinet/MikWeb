@@ -23,7 +23,7 @@ const name = z
   .string()
   .min(1)
   .max(64)
-  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/u);
+  .regex(/^\P{Control}+$/u);
 const publicKey = base64(CHAT_SIGNING_KEY_BYTES);
 const generation = z.int().positive();
 const sequence = z

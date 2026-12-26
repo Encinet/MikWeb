@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+
 import type { WikiHeadingPosition } from '@/modules/wiki/lib/wiki-outline';
 import {
   captureWikiReadingAnchor,
@@ -136,15 +137,15 @@ export function useWikiReading(
       attributes: true,
       attributeFilter: ['style'],
     });
-    article.addEventListener('load', measure, true);
-    window.addEventListener('scroll', scheduleActive, { passive: true });
-    window.addEventListener('resize', measure);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    article.addEventListener('load', measure, { capture: true, signal });
+    window.addEventListener('scroll', scheduleActive, { passive: true, signal });
+    window.addEventListener('resize', measure, { signal });
     return () => {
       observer?.disconnect();
       headerOffsetObserver.disconnect();
-      article.removeEventListener('load', measure, true);
-      window.removeEventListener('scroll', scheduleActive);
-      window.removeEventListener('resize', measure);
+      listeners.abort();
       window.cancelAnimationFrame(frame);
     };
   }, [article, enabled, items, sectionId]);

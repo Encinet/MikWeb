@@ -163,6 +163,51 @@ for (const role of ['member', 'moderator', 'custodian'] as const) {
   });
 }
 
+test('switching accounts cancels the previous builder lookup and ignores late results', async () => {
+  const environment = createBrowserEnvironment();
+  const lookup = Promise.withResolvers<Response>();
+  const signals: AbortSignal[] = [];
+  const next = { ...account, playerUuid: '00000000-0000-4000-8000-000000000002' };
+  let state!: ReturnType<typeof useBuildingSubmissionForm>;
+  const render = (current: AuthAccount) => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
+      if (input === '/api/account/players/resolve') {
+        assert.ok(options?.signal);
+        signals.push(options.signal);
+        return lookup.promise;
+      }
+      return Response.json({ playerUuid: current.playerUuid, submissions: [] });
+    });
+    return renderForm(environment, current, (value) => (state = value));
+  };
+  clearFetchValidatedJsonBrowserCache();
+  try {
+    await render(account);
+    await act(async () => state.setPlayerInput('Other'));
+    let resolve!: Promise<void>;
+    await act(async () => {
+      resolve = state.resolvePlayer();
+    });
+    assert.equal(state.isResolvingPlayer, true);
+    assert.equal(signals[0].aborted, false);
+    await render(next);
+    assert.equal(signals[0].aborted, true);
+    await act(async () => {
+      lookup.resolve(Response.json({ player: { name: 'Other', uuid: 'other' } }));
+      await resolve;
+    });
+    assert.equal(state.isResolvingPlayer, false);
+    assert.deepEqual(
+      state.builders.map((builder) => builder.uuid),
+      [next.playerUuid],
+    );
+    assert.equal(state.feedback.builders, undefined);
+  } finally {
+    clearFetchValidatedJsonBrowserCache();
+    await environment.close();
+  }
+});
+
 test('submission history keeps the newest refresh when older same-account requests finish later', async () => {
   const environment = createBrowserEnvironment();
   const requests: ((response: Response) => void)[] = [];

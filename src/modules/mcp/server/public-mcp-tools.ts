@@ -1,7 +1,5 @@
 import 'server-only';
 
-import { z } from '@/shared/lib/zod';
-
 import { isAnnouncementItemArray } from '@/modules/announcement/model/announcement-validation';
 import { isBanItemArray } from '@/modules/ban/model/ban-validation';
 import { sortBuildersByWeight } from '@/modules/building/lib/building-builders';
@@ -14,6 +12,7 @@ import { SITE_URL } from '@/shared/config/site-config';
 import type { LocalizedText } from '@/shared/i18n/localized-text';
 import { getLocalizedText } from '@/shared/i18n/localized-text';
 import { type AppLocale, routing } from '@/shared/i18n/routing';
+import { z } from '@/shared/lib/zod';
 import { readLimitedJson } from '@/shared/server/limited-request-body';
 
 async function fetchDataServiceJson<TResponse>(
@@ -173,7 +172,6 @@ export function createPublicMcpTools(defaultLocale: AppLocale) {
         description: 'Get recent announcements from the Minecraft server.',
         inputSchema: z.object({
           count: z
-            .number()
             .int()
             .positive()
             .max(50)
@@ -220,7 +218,6 @@ export function createPublicMcpTools(defaultLocale: AppLocale) {
             .optional()
             .describe(`Language locale (default: ${defaultLocale})`),
           limit: z
-            .number()
             .int()
             .positive()
             .max(20)

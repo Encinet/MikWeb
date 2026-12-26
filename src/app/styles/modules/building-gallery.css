@@ -580,6 +580,12 @@ html[data-building-gallery-mode="page"] :is(.project-navbar-shell, .site-footer)
   overscroll-behavior-x: contain;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .building-archive-thumbnails {
+    scroll-behavior: smooth;
+  }
+}
+
 .building-archive-thumbnails button {
   position: relative;
   width: 4.5rem;
