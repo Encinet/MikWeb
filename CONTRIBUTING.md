@@ -48,3 +48,5 @@
 提交信息和 PR 标题使用 `<type>(<scope>): <summary>`，例如 `fix(auth): handle expired sessions`。`scope` 可省略。
 
 按 [PR 模板](./.github/pull_request_template.md) 说明解决的问题、改动和验证结果。界面改动附截图，涉及其他仓库时附上配套 PR 链接。
+
+提交贡献即表示你同意以 [AGPL-3.0-or-later](./LICENSE) 授权该贡献。

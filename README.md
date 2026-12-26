@@ -28,3 +28,7 @@ bun dev
 先用 `bun run build` 构建，再用 `bun start` 启动生产服务。Vercel 的构建命令和函数运行时见 [vercel.json](./vercel.json)。
 
 页面按请求生成 CSP nonce。配置反向代理时，保留 HTML 响应的 `Cache-Control: private, no-store`。
+
+## 许可证
+
+© 2026 Encinet. MikWeb 采用 [AGPL-3.0-or-later](./LICENSE) 许可。
